@@ -1,0 +1,72 @@
+# PresenceLock
+
+Windows 摄像头存在检测防误锁屏工具：通过摄像头持续判断电脑前是否有人，有人时保持不锁屏，持续无人达到设定时长后自动锁屏。
+
+## 核心功能
+
+- **多模型组合存在检测**：YOLOv8 人体 + 人脸（YuNet / SCRFD）+ 姿态骨架（YOLOv8n-pose）+ 红外辅助，可选「均衡」「人脸增强」「姿态兜底」「高召回」预设，支持按独显 / 集显 / CPU 选择推理设备（ONNX Runtime DirectML / CPU）。
+- **防误锁屏**：按键/鼠标输入续时、暗屏前宽限与双模型确认，锁屏时释放摄像头、停止推理；支持 Windows 会话锁定通知（WTS）。
+- **游戏模式**：`auto / always / off` 三态；自动识别内置游戏进程，并支持用户维护程序清单（仅「复选框 / 程序 / 操作」），命中时暂停推理、释放摄像头并冻结锁屏计时。
+- **漏检留样与样本学习**：漏检时保存留样，支持复核标注与回放学习，辅助调参。
+- **WebView2 原生界面**：与托盘深度集成，关闭窗口隐藏到托盘，监控继续运行。
+
+## 技术栈
+
+| 层 | 实现 |
+| --- | --- |
+| 主程序 | C++17 / Win32 / WebView2 宿主 |
+| 界面 | HTML + CSS + JavaScript（`electron/`，由 WebView2 加载 `https://presencelock.local/index.html`） |
+| 推理 | ONNX Runtime（DirectML / CPU）、OpenCV |
+| 安装器 | Python + Tkinter 原生向导（`setup_app.py` / `native_wizard.py`），PyInstaller 打包，免提权覆盖安装 |
+| 构建 | `build_native.py`（MSVC x64 + Windows SDK + rc.exe 图标资源） |
+
+## 目录结构
+
+```text
+cpp/               原生 C++ 主程序（检测、推理、配置、托盘、WebView2 桥接）
+electron/          WebView2 界面资源与安装向导前端
+_proto/            产品交互原型
+build_native.py    一键编译主程序并生成 dist/PresenceLock.zip 与 Setup.exe
+setup_app.py       安装/卸载程序（含模型按需下载、配置保留）
+native_wizard.py   原生 Tkinter 安装向导
+*.py               旧版 Python/Electron 后端与工具（保留供参考）
+```
+
+## 构建
+
+需要：Visual Studio Build Tools（C++ 工作负载）、Windows 10 SDK（含 C++/WinRT）、Python 3.10+（含 tkinter 与 PyInstaller），以及预置在 `_deps/` 的 OpenCV、ONNX Runtime、DirectML、WebView2Loader、JSON 头文件与模型资源。
+
+```bash
+python build_native.py
+```
+
+产物：`dist/PresenceLock.zip`（程序包）与 `dist/PresenceLock_Setup.exe`（安装包）。
+
+## 安装
+
+```bash
+PresenceLock_Setup.exe                                  # 图形向导，选择安装位置与模型
+PresenceLock_Setup.exe --install-dir "D:\App" --no-gui  # 静默覆盖安装
+```
+
+覆盖安装会保留 `resources/backend/config.json` 与已安装模型；模型按所选推理设备按需下载，安装包本体不携带 `.onnx` 文件。
+
+## 配置
+
+运行配置位于安装目录 `resources/backend/config.json`，主要字段：
+
+- `enabled` / `timeout` / `interval` / `compute_device` / `model_preset` / `face_model` / `detectors`
+- `game_mode`：`auto` / `always` / `off`
+- `process_rules`：程序清单，形如 `[{"match": "game.exe"}]`；命中时默认暂停摄像头并冻结锁屏计时（可选 `action`、`scope` 做向后兼容）
+- `auto_update` / `update_check_hours`：自动检查更新开关与间隔（2.1.3 起）
+
+## 自动更新
+
+从 2.1.3 起程序可基于 GitHub Releases 自动检测与安装更新：通过 `releases/latest` 的 302 跳转读取版本号（不消耗 GitHub REST API 匿名配额），发现新版本后下载安装包并校验 SHA-256，然后调用静默安装器完成覆盖与重启。用户配置与模型保留不变。
+
+## 版本
+
+- `2.1.3 · Native`：加入 GitHub Releases 自动检测更新与自动安装
+- `2.1.2 · Native`：托盘移除添加/移除程序，程序清单统一在主界面维护
+- `2.1.1 · Native`：修复 WebView2 前端脚本加载回归
+- `2.1.0 · Native`：WebView2 原生界面、模型与预设选择、游戏模式程序清单
