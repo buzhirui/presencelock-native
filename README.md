@@ -51,7 +51,7 @@ PresenceLock_Setup.exe                                  # 图形向导，选择�
 PresenceLock_Setup.exe --install-dir "D:\App" --no-gui  # 静默覆盖安装
 ```
 
-覆盖安装会保留 `resources/backend/config.json` 与已安装模型；模型按所选推理设备按需下载，安装包本体不携带 `.onnx` 文件。
+覆盖安装会保留 `resources/backend/config.json` 与已安装模型；安装包本体不携带 `.onnx` 文件，模型按所选档位在**程序首次启动时**按需下载（安装阶段无需联网下载模型，便于 winget 等无人值守安装）。
 
 ## 配置
 
@@ -68,6 +68,7 @@ PresenceLock_Setup.exe --install-dir "D:\App" --no-gui  # 静默覆盖安装
 
 ## 版本
 
+- `2.1.8 · Native`：模型改为程序首次运行按需下载、卸载入口强制静默，适配 winget 无人值守安装校验
 - `2.1.7 · Native`：关于页增加 GitHub 项目主页链接与浏览器打开桥接
 - `2.1.6 · Native`：补齐全部方法注释与关键逻辑行内注释
 - `2.1.5 · Native`：清理废弃旧版文件，补齐源码文件头注释

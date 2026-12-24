@@ -1,9 +1,10 @@
-// PresenceLock 2.1.5 · Native — 主应用实现：监控主循环、锁屏判定与倒计时、摄像头/游戏模式/更新调度、配置补丁与状态推送
+// PresenceLock 2.1.8 · Native — 主应用实现：监控主循环、锁屏判定与倒计时、摄像头/游戏模式/更新调度、配置补丁与状态推送
 // 文件：app.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "app.h"
 #include "ui.h"
 #include "face.h"
+#include "models.h"
 #include "pose.h"
 #include "yolo.h"
 
@@ -37,25 +38,8 @@ int App::run(bool tray_only, bool startup_delay) {
   enabled_ = cfg_.enabled();
   inspect_ = cfg_.inspect();
   debug_ = false;
-  log_info("阶段：加载检测器");
-  build_detector();
   collector_ = std::make_unique<SampleCollector>(cfg_.sample_dir);
   dimmer_ = std::make_unique<ScreenDimmer>(cfg_.dim_seconds());
-  log_info("阶段：初始化摄像头");
-  init_camera();
-  log_info("阶段：摄像头完成");
-  {
-    int pref = pref_from_device(cfg_.compute_device());
-    if (pref) apply_gpu_preference(pref);
-  }
-  log_info("YOLO 推理后端：" + (detector_ ? detector_->backend() : "不可用") +
-           "（设备=" + cfg_.compute_device() + "）");
-  log_info("人脸推理后端：" + FaceRuntime::instance().backend() +
-           "（" + (FaceRuntime::instance().kind() == "scrfd" ? "SCRFD" : "YuNet") + "）");
-  if (PoseRuntime::instance().ready())
-    log_info("姿态推理后端：" + PoseRuntime::instance().backend() + "（YOLOv8n-pose）");
-  if (cfg_.efficiency_mode() && !cfg_.full_speed()) set_efficiency_mode(true);
-  log_info("PresenceLock 后端已启动（日志写入样本目录）");
 
   log_info("阶段：创建原生界面");
   ui_ = std::make_unique<Ui>(this);
@@ -63,8 +47,33 @@ int App::run(bool tray_only, bool startup_delay) {
   hwnd_ = ui_->hwnd();
   log_info("阶段：首次推送状态");
   post_state(state_snapshot());
-  log_info("阶段：启动监控线程");
-  std::thread monitor(&App::monitor_loop, this);
+
+  // 模型按需下载、检测器与摄像头初始化、监控循环均在后台线程执行，保持界面立即可用
+  startup_thread_ = std::thread([this] {
+    log_info("阶段：检查检测模型");
+    ensure_models(cfg_, cfg_.update_proxy(), [this] { return stop_.load(); });
+    if (stop_.load()) return;
+    log_info("阶段：加载检测器");
+    build_detector();
+    log_info("阶段：初始化摄像头");
+    init_camera();
+    log_info("阶段：摄像头完成");
+    {
+      int pref = pref_from_device(cfg_.compute_device());
+      if (pref) apply_gpu_preference(pref);
+    }
+    log_info("YOLO 推理后端：" + (detector_ ? detector_->backend() : "不可用") +
+             "（设备=" + cfg_.compute_device() + "）");
+    log_info("人脸推理后端：" + FaceRuntime::instance().backend() +
+             "（" + (FaceRuntime::instance().kind() == "scrfd" ? "SCRFD" : "YuNet") + "）");
+    if (PoseRuntime::instance().ready())
+      log_info("姿态推理后端：" + PoseRuntime::instance().backend() + "（YOLOv8n-pose）");
+    if (cfg_.efficiency_mode() && !cfg_.full_speed()) set_efficiency_mode(true);
+    log_info("PresenceLock 后端已启动（日志写入样本目录）");
+    post_state(state_snapshot());
+    log_info("阶段：启动监控线程");
+    monitor_loop();
+  });
   if (cfg_.auto_update()) {
     std::thread([this] {
       std::this_thread::sleep_for(std::chrono::seconds(6));
@@ -73,7 +82,7 @@ int App::run(bool tray_only, bool startup_delay) {
   }
   ui_->run_message_loop();
   stop_ = true;
-  monitor.join();
+  if (startup_thread_.joinable()) startup_thread_.join();
   release_cameras();
   if (dimmer_) dimmer_->restore();
   return 0;

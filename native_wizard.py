@@ -519,7 +519,7 @@ class NativeWizard:
         ])
 
         # step-models
-        self._label("选择一键推荐方案，或在下方按需增补组件。安装时仅下载勾选项，"
+        self._label("选择一键推荐方案，或在下方按需增补组件。首次启动程序时自动下载勾选项，"
                     "未安装的组件不会出现在主界面的检测组合中。",
                     20, 82, 500, 40, ID_MODEL_DESC, f_normal)
         self._group("一键推荐方案", 20, 126, 500, 100, f_normal, ID_MODEL_GROUP)
@@ -708,7 +708,7 @@ class NativeWizard:
                       "high_recall": "高召回（抗背身/侧脸）",
                       "custom": "自定义组合"}[preset]
         note = (("；".join(parts) if parts else "未检测到独立 / 集成显卡") +
-                f"。当前：{preset_txt}，需下载约 {size / 1048576:.1f} MB。")
+                f"。当前：{preset_txt}，首次启动需下载约 {size / 1048576:.1f} MB。")
         _set_text(self.controls[ID_MODEL_NOTE], note)
         core_keys = set(self.ctx.get("core_models", ()))
         user32.EnableWindow(self.controls[ID_BTN_NEXT],

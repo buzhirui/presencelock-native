@@ -1,4 +1,4 @@
-// PresenceLock 2.1.5 · Native — 自动更新实现：302 读 tag 避限流、Release 资产与 SHA-256 校验、静默安装与重启
+// PresenceLock 2.1.8 · Native — 自动更新实现：302 读 tag 避限流、Release 资产与 SHA-256 校验、静默安装与重启
 // 文件：update.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "update.h"
@@ -56,7 +56,7 @@ HttpResult http_get(const std::string& url, const std::string& proxy, int timeou
   }
   std::wstring wproxy = to_wide(trim(proxy));
   HINTERNET sess = WinHttpOpen(
-      to_wide(std::string("PresenceLock-Updater/") + UPDATE_VERSION).c_str(),
+      to_wide(std::string("Mozilla/5.0 PresenceLock/") + UPDATE_VERSION).c_str(),
       wproxy.empty() ? WINHTTP_ACCESS_TYPE_DEFAULT_PROXY : WINHTTP_ACCESS_TYPE_NAMED_PROXY,
       wproxy.empty() ? WINHTTP_NO_PROXY_NAME : wproxy.c_str(),
       WINHTTP_NO_PROXY_BYPASS, 0);
@@ -266,6 +266,46 @@ bool download_and_verify(const std::string& url, const std::string& dest,
     return false;
   }
   return true;
+}
+
+bool http_download_to_file(const std::string& url, const std::string& dest,
+                           size_t expect_size, const std::string& proxy,
+                           std::function<bool()> cancel, int depth) {
+  if (depth > 5) return false;
+  std::error_code ec;
+  fs::create_directories(fs::u8path(dirname_of(dest)), ec);
+  std::string part = dest + ".part";
+  size_t total = 0;
+  bool ok = false;
+  {
+    std::ofstream f(fs::u8path(part), std::ios::binary | std::ios::trunc);
+    if (!f) { log_warn("无法写入模型文件：" + part); return false; }
+    auto r = http_get(url, proxy, 60000, [&](const char* data, size_t len) {
+      if (cancel && cancel()) return false;
+      f.write(data, (std::streamsize)len);
+      total += len;
+      return (bool)f;
+    });
+    f.close();
+    // 模型站点通常返回 302 重定向到 CDN，WinHTTP 不自动跟随，此处按 Location 重试
+    if ((r.status == 301 || r.status == 302 || r.status == 303 ||
+         r.status == 307 || r.status == 308) && !r.location.empty()) {
+      fs::remove(fs::u8path(part), ec);
+      return http_download_to_file(r.location, dest, expect_size, proxy, cancel, depth + 1);
+    }
+    ok = r.ok && (!expect_size || total == expect_size) && !(cancel && cancel());
+    if (!ok) {
+      log_warn("下载模型失败：status=" + std::to_string(r.status) +
+               "，size=" + std::to_string(total));
+    }
+  }
+  if (ok) {
+    fs::remove(fs::u8path(dest), ec);
+    fs::rename(fs::u8path(part), fs::u8path(dest), ec);
+    ok = !ec;
+  }
+  if (!ok) fs::remove(fs::u8path(part), ec);
+  return ok;
 }
 
 bool launch_installer(const std::string& setup_path, const std::string& install_dir,

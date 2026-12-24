@@ -1,4 +1,4 @@
-// PresenceLock 2.1.5 · Native — GitHub Releases 自动更新接口与版本常量声明
+// PresenceLock 2.1.8 · Native — GitHub Releases 自动更新接口与版本常量声明
 // 文件：update.h（由 build_native.py / MSVC x64 编译）
 
 #pragma once
@@ -6,7 +6,7 @@
 
 namespace pl {
 
-constexpr const char* UPDATE_VERSION = "2.1.7";
+constexpr const char* UPDATE_VERSION = "2.1.8";
 constexpr const char* UPDATE_REPO = "buzhirui/presencelock-native";
 
 // UpdateRelease：GitHub Release 更新信息（版本 tag、安装包与校验和链接）
@@ -32,6 +32,11 @@ bool fetch_release_info(const std::string& tag, UpdateRelease& out,
 bool download_and_verify(const std::string& url, const std::string& dest,
                          const std::string& expected_sha256,
                          const std::string& proxy = "");
+
+// 流式下载文件并按预期大小校验；先写 .part，成功后原子替换，失败时删除临时文件
+bool http_download_to_file(const std::string& url, const std::string& dest,
+                           size_t expect_size, const std::string& proxy = "",
+                           std::function<bool()> cancel = nullptr, int depth = 0);
 
 // 启动静默安装器；安装器负责结束旧实例、覆盖文件并在完成后重启程序
 bool launch_installer(const std::string& setup_path, const std::string& install_dir,

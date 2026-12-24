@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-# 文件：setup_app.py — 免提权安装器主脚本：解压程序包、按需下载模型、保留配置、静默安装与自动更新重启
+# 文件：setup_app.py — 免提权安装器主脚本：解压程序包、写入模型配置（首次运行按需下载）、静默安装与自动更新重启
 """
 PresenceLock 免提权 Windows 安装器（单文件 exe）
 
@@ -18,7 +18,6 @@ import shutil
 import subprocess
 import sys
 import time
-import urllib.request
 import zipfile
 from ctypes import wintypes
 
@@ -29,7 +28,7 @@ from winreg import (
 )
 
 APP_NAME = "PresenceLock"
-APP_VERSION = "2.1.7"
+APP_VERSION = "2.1.8"
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\PresenceLock"
 DEFAULT_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")),
                            "Programs", "PresenceLock")
@@ -119,58 +118,6 @@ def core_model_keys(gpus=None):
 def available_model_keys(gpus=None):
     """按本机硬件返回全部可勾选项：核心 YOLO 档 + 按需增补组件。"""
     return list(core_model_keys(gpus)) + list(ADDON_KEYS)
-
-
-def download_model(key: str, dest_dir: str, progress=None) -> str:
-    """下载指定档位模型到 dest_dir，支持断点续传与大小校验，返回目标路径。"""
-    info = MODEL_CATALOG[key]
-    os.makedirs(dest_dir, exist_ok=True)
-    dest = os.path.join(dest_dir, info["file"])
-    part = dest + ".part"
-    expected = int(info["size"])
-    url = info["url"]
-
-    if os.path.isfile(dest) and os.path.getsize(dest) == expected:
-        return dest
-
-    last_err = None
-    for attempt in range(3):
-        have = os.path.getsize(part) if os.path.isfile(part) else 0
-        if have > expected or have < 0:
-            have = 0
-        headers = {"User-Agent": "Mozilla/5.0 PresenceLock-Setup"}
-        if have:
-            headers["Range"] = f"bytes={have}-"
-        try:
-            req = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                total = int(resp.headers.get("Content-Length") or 0)
-                if have and resp.status == 206:
-                    total += have
-                elif have:
-                    have = 0  # 服务器不支持续传，从头下载
-                mode = "ab" if have else "wb"
-                with open(part, mode) as f:
-                    done = have
-                    while True:
-                        block = resp.read(262144)
-                        if not block:
-                            break
-                        f.write(block)
-                        done += len(block)
-                        if progress and total:
-                            progress(f"正在下载 {info['label']} ...",
-                                     min(99, int(100 * done / total)))
-            if os.path.getsize(part) != expected:
-                raise IOError(f"模型大小不符: {os.path.getsize(part)} != {expected}")
-            os.replace(part, dest)
-            return dest
-        except Exception as exc:
-            last_err = exc
-            if progress:
-                progress(f"下载 {info['label']} 失败，正在重试 ({attempt + 1}/3) ...", None)
-            time.sleep(1.0)
-    raise RuntimeError(f"下载模型失败（{info['label']}）: {last_err}")
 
 
 # ------------------------------------------------------------------ 工具
@@ -297,7 +244,7 @@ def write_uninstall_registry(install_dir: str) -> None:
         SetValueEx(key, "Publisher", 0, REG_SZ, "WorkBuddy")
         SetValueEx(key, "InstallLocation", 0, REG_SZ, install_dir)
         SetValueEx(key, "UninstallString", 0, REG_SZ,
-                   f'"{os.path.join(install_dir, "PresenceLock_Uninstall.exe")}"')
+                   f'"{os.path.join(install_dir, "PresenceLock_Uninstall.exe")}" --no-gui')
         SetValueEx(key, "DisplayIcon", 0, REG_SZ,
                    os.path.join(install_dir, "app_icon.ico"))
         SetValueEx(key, "NoModify", 0, REG_DWORD, 1)
@@ -502,8 +449,9 @@ def do_install(install_dir: str, desktop: bool = True, shortcuts: bool = True,
         if os.path.isdir(p):
             shutil.rmtree(p, ignore_errors=True)
 
-    # 按勾选的设备下载对应模型，并把已安装模型清单写入配置；
-    # 未勾选的设备不会出现在主界面的推理设备选项中。
+    # 安装阶段不下载模型：只按所选档位写入配置，模型文件由主程序首次运行时按需下载。
+    # 这样 winget / 自动化静默安装无需联网访问模型站点，也不会因下载失败中断；
+    # 覆盖安装保留用户已下载的模型文件，不清理旧 .onnx。
     gpus = detect_gpu_options()
     if models is None:
         model_keys = available_model_keys(gpus)
@@ -511,36 +459,7 @@ def do_install(install_dir: str, desktop: bool = True, shortcuts: bool = True,
         model_keys = [k for k in MODEL_ORDER if k in models]
     if not any(k in CORE_KEYS for k in model_keys):
         raise RuntimeError("请至少选择一个核心人体模型")
-
-    model_dir = os.path.join(install_dir, "resources", "backend", "models")
-    unique_keys, seen_files = [], set()
-    for key in model_keys:
-        fname = MODEL_CATALOG[key]["file"]
-        if fname and fname not in seen_files:
-            seen_files.add(fname)
-            unique_keys.append(key)
-    for idx, key in enumerate(unique_keys):
-        download_model(
-            key, model_dir,
-            progress=lambda text, pct, i=idx, n=len(unique_keys): report(
-                text, 76 + int(14 * (i + (pct or 0) / 100.0) / max(1, n))))
-    # 清理未勾选的旧模型文件，避免覆盖安装后残留
-    if os.path.isdir(model_dir):
-        for fname in os.listdir(model_dir):
-            if fname.lower().endswith(".onnx") and fname not in seen_files:
-                try:
-                    os.remove(os.path.join(model_dir, fname))
-                except OSError:
-                    pass
-    # 清理旧版内嵌在 _internal/models 中的模型，确保始终使用按需下载的外置模型
-    emb_dir = os.path.join(install_dir, "resources", "backend", "_internal", "models")
-    if os.path.isdir(emb_dir):
-        for fname in os.listdir(emb_dir):
-            if fname.lower().endswith(".onnx"):
-                try:
-                    os.remove(os.path.join(emb_dir, fname))
-                except OSError:
-                    pass
+    report("已写入模型配置（首次启动程序时按需下载）", 90)
     try:
         with open(cfg_path, "r", encoding="utf-8") as f:
             cfg = json.load(f)
@@ -696,7 +615,7 @@ def _run_native_wizard(uninstall: bool, install_dir: str) -> int:
         return (
             f"安装目录：{current_dir}\n"
             f"安装方式：{'覆盖安装（保留原有配置与留样）' if overwriting else '全新安装'}\n"
-            f"推理模型：{chosen}（安装时下载约 {size_mb:.1f} MB）\n"
+            f"推理模型：{chosen}（首次启动下载约 {size_mb:.1f} MB）\n"
             f"附加任务：{'创建桌面快捷方式' if desktop else '不创建桌面快捷方式'}；"
             f"{'安装完成后运行 PresenceLock' if launch else '安装完成后不自动运行'}"
         )
@@ -805,6 +724,9 @@ def main() -> int:
 
     if "uninstall" in os.path.basename(sys.executable).lower():
         args.uninstall = True
+        # 卸载器被 winget 或自动更新调用时必须无人值守，默认静默；--gui 才打开向导
+        if "--gui" not in sys.argv[1:]:
+            args.no_gui = True
 
     if args.uninstall:
         target = args.install_dir or read_install_dir() or detect_existing_install()
