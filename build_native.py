@@ -202,6 +202,7 @@ def main():
     run([link, "/nologo", "/SUBSYSTEM:WINDOWS", "/MACHINE:X64",
          "/OUT:_deps/PresenceLock_Native.exe"] + objs + libs, env=env)
 
+    os.makedirs(os.path.join(ROOT, "dist"), exist_ok=True)
     payload = os.path.join(ROOT, "dist", "PresenceLock.zip")
     entries = [
         ("PresenceLock/PresenceLock.exe", exe),
