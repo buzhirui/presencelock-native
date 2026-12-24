@@ -8,6 +8,7 @@
 
 namespace pl {
 
+// SampleItem：单条留样记录（图片路径、时间戳、复核标签）
 struct SampleItem {
   std::string path;
   std::string raw;
@@ -15,8 +16,10 @@ struct SampleItem {
   std::string label;  // positive / negative / excluded
 };
 
+// SampleCollector：漏检留样采集器，负责按策略保存帧与复核元数据
 class SampleCollector {
  public:
+  // 漏检留样采集器，负责按策略保存帧与复核元数据
   explicit SampleCollector(const std::string& dir);
   std::string maybe_save(const cv::Mat& frame_bgr, const std::vector<Box>& boxes,
                          const std::unordered_map<std::string, int>& counts,
@@ -24,6 +27,7 @@ class SampleCollector {
                          const std::string& gate, float yolo_conf, int min_neighbors,
                          double idle_sec, double now);
   int count() const { return count_; }
+  // 重置状态与累计计数
   void reset();
 
  private:
@@ -41,6 +45,7 @@ bool save_reviews(const std::string& dir, const json& reviews);
 bool set_review_label(const std::string& dir, const std::string& raw, const std::string& label);
 int clear_samples(const std::string& dir, SampleCollector* collector);
 
+// LearnResult：样本回放学习结果（命中率与参数建议）
 struct LearnResult {
   bool ok = false;
   std::string reason;

@@ -20,14 +20,18 @@ constexpr int POSE_ROWS = 56;
 constexpr int POSE_ANCHORS = 8400;
 }  // namespace
 
+// 返回全局单例实例
 PoseRuntime& PoseRuntime::instance() {
   static PoseRuntime inst;
   return inst;
 }
 
+// 构造 PoseRuntime：人体姿态骨架运行时，封装 YOLOv8n-pose 推理
 PoseRuntime::PoseRuntime() {}
+// 释放 PoseRuntime 持有的资源
 PoseRuntime::~PoseRuntime() { close(); }
 
+// 按需动态加载 ONNX Runtime 与 DirectML DLL
 bool PoseRuntime::ensure_dll() {
   if (g_pose_ort_base) return true;
   std::wstring dll = to_wide(join_path(app_dir(), "onnxruntime.dll"));
@@ -41,6 +45,7 @@ bool PoseRuntime::ensure_dll() {
   return true;
 }
 
+// 在持锁状态下释放推理会话内部资源
 void PoseRuntime::close_locked() {
   auto api = pose_ort();
   if (api && session_) api->ReleaseSession((OrtSession*)session_);
@@ -50,11 +55,13 @@ void PoseRuntime::close_locked() {
   ready_ = false;
 }
 
+// 关闭推理会话并释放资源
 void PoseRuntime::close() {
   std::lock_guard<std::mutex> lk(g_pose_mu);
   close_locked();
 }
 
+// 加载 ONNX 模型并初始化会话
 bool PoseRuntime::load(const std::string& model_path, const std::string& device) {
   std::lock_guard<std::mutex> lk(g_pose_mu);
   close_locked();
@@ -121,6 +128,7 @@ bool PoseRuntime::load(const std::string& model_path, const std::string& device)
   return true;
 }
 
+// 执行一轮多通道检测并输出融合判定结果
 bool PoseRuntime::detect(const cv::Mat& frame_bgr, float min_conf,
                          std::vector<YoloCandidate>& out) {
   out.clear();

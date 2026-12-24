@@ -122,9 +122,12 @@ struct IRCapture::Impl {
   MediaFrameReader reader = nullptr;
 };
 
+// 构造 IRCapture：红外/Hello 摄像头采集器，通过 WinRT MediaCapture 实现
 IRCapture::IRCapture() : impl_(std::make_unique<Impl>()) {}
+// 释放 IRCapture 持有的资源
 IRCapture::~IRCapture() { close(); }
 
+// 启动异步采集或任务执行
 bool IRCapture::start(const std::string& group_id) {
   close();
   group_id_ = group_id;
@@ -172,6 +175,7 @@ bool IRCapture::start(const std::string& group_id) {
   return false;
 }
 
+// 把采集帧转换为灰度图供级联分类器使用
 cv::Mat IRCapture::read_gray() {
   if (!ok_) return {};
   cv::Mat out;
@@ -205,6 +209,7 @@ cv::Mat IRCapture::read_gray() {
   return out;
 }
 
+// 关闭推理会话并释放资源
 void IRCapture::close() {
   if (!impl_->reader && !impl_->mc) { ok_ = false; return; }
   try {

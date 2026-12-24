@@ -11,8 +11,10 @@
 
 namespace pl {
 
+// 构造 ScreenDimmer：屏幕亮度提醒器：锁屏前渐暗并在需要时恢复
 ScreenDimmer::ScreenDimmer(double seconds, double ratio)
     : seconds(seconds), ratio_(ratio) {}
+// 释放 ScreenDimmer 持有的资源
 ScreenDimmer::~ScreenDimmer() { restore(); }
 
 namespace {
@@ -23,6 +25,7 @@ BOOL CALLBACK collect_monitors(HMONITOR h, HDC, LPRECT, LPARAM) {
 }
 }  // namespace
 
+// 通过显示器 DDC/CI 调节亮度
 bool ScreenDimmer::dim_ddc() {
   bool changed = false;
   g_monitors.clear();
@@ -49,6 +52,7 @@ bool ScreenDimmer::dim_ddc() {
   return changed;
 }
 
+// 通过 Gamma 表调节屏幕亮度（DDC 不可用时的回退）
 bool ScreenDimmer::dim_gamma() {
   static const double factors[] = {0.5, 0.55, 0.6, 0.7, 0.8};
   bool changed = false;
@@ -80,6 +84,7 @@ bool ScreenDimmer::dim_gamma() {
   return changed;
 }
 
+// 降低屏幕亮度作为锁屏前提醒
 bool ScreenDimmer::dim() {
   if (dimmed_) return true;
   if (dim_ddc()) { method_ = "ddc"; dimmed_ = true; return true; }
@@ -88,6 +93,7 @@ bool ScreenDimmer::dim() {
   return false;
 }
 
+// 恢复调光前的原始屏幕亮度
 bool ScreenDimmer::restore() {
   if (!dimmed_) return false;
   for (auto& [h, orig, _mn, _mx] : ddc_entries_) {

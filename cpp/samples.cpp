@@ -11,6 +11,7 @@ const char* REVIEWS_FILE = "reviews.json";
 std::string json_line(const json& j) { return j.dump(-1, ' ', false, json::error_handler_t::replace); }
 }  // namespace
 
+// 构造 SampleCollector：漏检留样采集器，负责按策略保存帧与复核元数据
 SampleCollector::SampleCollector(const std::string& dir) : dir_(dir) {
   std::error_code ec;
   fs::create_directories(fs::u8path(dir_), ec);
@@ -20,12 +21,14 @@ SampleCollector::SampleCollector(const std::string& dir) : dir_(dir) {
   count_ = (int)items.size();
 }
 
+// 重置状态与累计计数
 void SampleCollector::reset() {
   last_time_ = 0.0;
   last_thumb_.release();
   count_ = 0;
 }
 
+// 按留样策略判断是否保存当前帧
 std::string SampleCollector::maybe_save(
     const cv::Mat& frame_bgr, const std::vector<Box>& boxes,
     const std::unordered_map<std::string, int>& counts,

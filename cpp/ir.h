@@ -6,6 +6,7 @@
 
 namespace pl {
 
+// HelloGroupInfo：Windows Hello / 红外摄像头设备分组信息
 struct HelloGroupInfo {
   std::string group_id;
   std::string group_name;
@@ -13,12 +14,16 @@ struct HelloGroupInfo {
   std::string ir_name;
 };
 
+// IRCapture：红外/Hello 摄像头采集器，通过 WinRT MediaCapture 实现
 class IRCapture {
  public:
   IRCapture();
   ~IRCapture();
+  // 启动异步采集或任务执行
   bool start(const std::string& group_id);
+  // 把采集帧转换为灰度图供级联分类器使用
   cv::Mat read_gray();
+  // 关闭推理会话并释放资源
   void close();
   bool ok() const { return ok_; }
   bool illuminated() const { return illuminated_; }

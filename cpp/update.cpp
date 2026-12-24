@@ -151,7 +151,7 @@ struct Sha256 {
     if (prov) CryptReleaseContext(prov, 0);
   }
   void update(const char* data, size_t len) {
-    if (ok && len) CryptHashData(hash, (const BYTE*)data, (DWORD)len, 0);
+    if (ok && len) CryptHashData(hash, (const BYTE*)data, (DWORD)len, 0);  // 流式喂入文件块，避免大安装包一次性占用内存
   }
   std::string hex() {
     if (!ok) return {};
@@ -186,7 +186,7 @@ std::string sha256_from_checksums(const std::string& text, const std::string& fi
 std::string latest_release_tag(const std::string& proxy) {
   auto r = http_get(kCheckUrl, proxy, 12000, nullptr);
   std::string tag = tag_from_url(r.location);
-  if (tag.empty()) tag = tag_from_url(r.body);
+  if (tag.empty()) tag = tag_from_url(r.body);  // 部分代理会把 302 转成 HTML 跳转，退回响应体解析 tag
   log_info("检查 GitHub 更新：status=" + std::to_string(r.status) +
            " tag=" + (tag.empty() ? "(无)" : tag));
   return tag;
@@ -219,7 +219,7 @@ bool fetch_release_info(const std::string& tag, UpdateRelease& out,
       out.setup_url = url;
       std::string digest = a.value("digest", "");
       if (digest.rfind("sha256:", 0) == 0) out.sha256 = to_lower(digest.substr(7));
-    } else if (name == "SHA256SUMS.txt") {
+    } else if (name == "SHA256SUMS.txt") {  // 校验和文件用于在安装前验真，防止下载被篡改
       sums_url = url;
     }
   }

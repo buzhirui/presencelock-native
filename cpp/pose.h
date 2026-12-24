@@ -12,18 +12,24 @@ namespace pl {
 // 输出人体框；要求至少 5 个关键点可见，避免把静态背景误判为人体骨架
 class PoseRuntime {
  public:
+  // 返回全局单例实例
   static PoseRuntime& instance();
+  // 加载 ONNX 模型并初始化会话
   bool load(const std::string& model_path, const std::string& device);
+  // 关闭推理会话并释放资源
   void close();
   bool ready() const { return ready_; }
   std::string backend() const { return backend_; }
   std::string last_error() const { return last_error_; }
+  // 执行一轮多通道检测并输出融合判定结果
   bool detect(const cv::Mat& frame_bgr, float min_conf, std::vector<YoloCandidate>& out);
 
  private:
   PoseRuntime();
   ~PoseRuntime();
+  // 按需动态加载 ONNX Runtime 与 DirectML DLL
   bool ensure_dll();
+  // 在持锁状态下释放推理会话内部资源
   void close_locked();
 
   void* dll_ = nullptr;

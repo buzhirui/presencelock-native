@@ -29,7 +29,7 @@ from winreg import (
 )
 
 APP_NAME = "PresenceLock"
-APP_VERSION = "2.1.5"
+APP_VERSION = "2.1.6"
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\PresenceLock"
 DEFAULT_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")),
                            "Programs", "PresenceLock")
@@ -175,15 +175,18 @@ def download_model(key: str, dest_dir: str, progress=None) -> str:
 
 # ------------------------------------------------------------------ 工具
 
+# 判断当前是否运行在 PyInstaller 打包环境中
 def is_frozen() -> bool:
     return bool(getattr(sys, "frozen", False))
 
 
+# 把相对资源路径解析为源码或打包内路径
 def resource_path(rel: str) -> str:
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(base, rel)
 
 
+# 定位包含主程序与资源 payload_zip 压缩包
 def payload_zip() -> str:
     p = resource_path(os.path.join("payload", "PresenceLock.zip"))
     if os.path.isfile(p):
@@ -191,6 +194,7 @@ def payload_zip() -> str:
     return os.path.join(os.path.dirname(os.path.abspath(__file__)), "dist", "PresenceLock.zip")
 
 
+# 定位应用图标文件
 def icon_file() -> str:
     p = resource_path("app_icon.ico")
     if os.path.isfile(p):
@@ -198,11 +202,13 @@ def icon_file() -> str:
     return os.path.join(os.path.dirname(os.path.abspath(__file__)), "app_icon.ico")
 
 
+# 返回当前用户开始菜单程序目录
 def start_menu_dir() -> str:
     return os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")),
                         "Microsoft", "Windows", "Start Menu", "Programs", APP_NAME)
 
 
+# 返回当前用户桌面目录
 def desktop_dir() -> str:
     return os.path.join(os.environ.get("USERPROFILE", os.path.expanduser("~")), "Desktop")
 
@@ -214,6 +220,7 @@ class GUID(ctypes.Structure):
                 ("Data3", wintypes.WORD), ("Data4", ctypes.c_ubyte * 8)]
 
 
+# 把 GUID 字符串转为 Windows GUID 结构
 def _guid(text: str) -> GUID:
     text = text.strip("{}")
     p1, p2, p3, p4, p5 = text.split("-")
@@ -227,6 +234,7 @@ def _guid(text: str) -> GUID:
     return g
 
 
+# 通过虚函数表索引调用 COM 接口方法
 def _vcall(ptr, index: int, restype, *argtypes):
     vtbl = ctypes.cast(ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
     fn = ctypes.WINFUNCTYPE(restype, ctypes.c_void_p, *argtypes)(vtbl[index])
@@ -238,6 +246,7 @@ IID_ISHELLLINKW = _guid("000214F9-0000-0000-C000-000000000046")
 IID_IPERSISTFILE = _guid("0000010B-0000-0000-C000-000000000046")
 
 
+# 创建 Windows .lnk 快捷方式
 def create_shortcut(lnk_path: str, target: str, workdir: str,
                     icon: str = None, desc: str = "") -> bool:
     """用 IShellLinkW + IPersistFile 创建 .lnk 快捷方式。"""
@@ -279,6 +288,7 @@ def create_shortcut(lnk_path: str, target: str, workdir: str,
 
 # ------------------------------------------------------------------ 注册表
 
+# 写入「添加/删除程序」卸载注册信息
 def write_uninstall_registry(install_dir: str) -> None:
     key = CreateKey(HKEY_CURRENT_USER, UNINSTALL_KEY)
     try:
@@ -296,6 +306,7 @@ def write_uninstall_registry(install_dir: str) -> None:
         CloseKey(key)
 
 
+# 删除卸载注册信息
 def remove_uninstall_registry() -> None:
     try:
         DeleteKey(HKEY_CURRENT_USER, UNINSTALL_KEY)
@@ -303,6 +314,7 @@ def remove_uninstall_registry() -> None:
         pass
 
 
+# 从注册表读取已安装目录
 def read_install_dir() -> str:
     try:
         key = OpenKey(HKEY_CURRENT_USER, UNINSTALL_KEY)
@@ -315,6 +327,7 @@ def read_install_dir() -> str:
         return ""
 
 
+# 从注册表读取已安装版本号
 def read_installed_version() -> str:
     try:
         key = OpenKey(HKEY_CURRENT_USER, UNINSTALL_KEY)
@@ -398,8 +411,10 @@ def stop_running_app(install_dir: str) -> None:
 
 # ------------------------------------------------------------------ 安装 / 卸载
 
+# 执行解压、模型下载、快捷方式与注册表写入
 def do_install(install_dir: str, desktop: bool = True, shortcuts: bool = True,
                models=None, progress=None) -> None:
+    # 向安装向导回调进度文本与百分比
     def report(text, pct=None):
         if progress:
             progress(text, pct)
@@ -566,6 +581,7 @@ def do_install(install_dir: str, desktop: bool = True, shortcuts: bool = True,
             try:
                 if os.path.getsize(uninstall_exe) == os.path.getsize(sys.executable):
                     import hashlib
+                    # 计算本地文件的 SHA-256 校验和
                     def _sha256_file(p):
                         h = hashlib.sha256()
                         with open(p, "rb") as f:
@@ -613,6 +629,7 @@ def do_install(install_dir: str, desktop: bool = True, shortcuts: bool = True,
     report("安装完成", 100)
 
 
+# 卸载程序、快捷方式与注册表项
 def do_uninstall(install_dir: str, shortcuts: bool = True) -> None:
     if shortcuts:
         sm = start_menu_dir()
@@ -659,6 +676,7 @@ def _run_native_wizard(uninstall: bool, install_dir: str) -> int:
     addon_keys = list(ADDON_KEYS)
     model_mb = sum(MODEL_CATALOG[k]["size"] for k in core_keys) / 1048576
 
+    # disk 输出 Info 级日志
     def disk_info(d):
         try:
             free_gb = shutil.disk_usage(d or os.path.expanduser("~")).free / (1024 ** 3)
@@ -668,6 +686,7 @@ def _run_native_wizard(uninstall: bool, install_dir: str) -> int:
 
     ctx = {}
 
+    # 生成安装前确认页的摘要文本
     def ready_summary(chosen, size_mb, desktop, launch):
         # 用户在「选择安装位置」页可能修改了目录，必须读取向导当前值而非初始默认值
         current_dir = ctx.get("install_dir") or install_dir
@@ -738,6 +757,7 @@ def _run_native_wizard(uninstall: bool, install_dir: str) -> int:
     return native_wizard.run_native_wizard(ctx)
 
 
+# 解析命令行参数并分发安装/卸载流程
 def main() -> int:
     parser = argparse.ArgumentParser(description="PresenceLock 安装程序")
     parser.add_argument("--install-dir", default=None, help="安装目录")

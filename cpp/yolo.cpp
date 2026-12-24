@@ -25,14 +25,18 @@ extern "C" const OrtApiBase* ORT_API_CALL PlOrtGetApiBase(void) noexcept {
   return g_get_api ? g_get_api() : nullptr;
 }
 
+// 返回全局单例实例
 YoloRuntime& YoloRuntime::instance() {
   static YoloRuntime inst;
   return inst;
 }
 
+// 构造 YoloRuntime：YOLO 人体检测运行时，动态加载 ONNX Runtime
 YoloRuntime::YoloRuntime() {}
+// 释放 YoloRuntime 持有的资源
 YoloRuntime::~YoloRuntime() { close(); }
 
+// 按需动态加载 ONNX Runtime 与 DirectML DLL
 bool YoloRuntime::ensure_dll() {
   if (g_get_api) return true;
   std::wstring dll = to_wide(join_path(app_dir(), "onnxruntime.dll"));
@@ -55,6 +59,7 @@ bool YoloRuntime::ensure_dll() {
   return true;
 }
 
+// 在持锁状态下释放推理会话内部资源
 void YoloRuntime::close_locked() {
   auto api = ort_api();
   if (api && session_) api->ReleaseSession((OrtSession*)session_);
@@ -64,11 +69,13 @@ void YoloRuntime::close_locked() {
   ready_ = false;
 }
 
+// 关闭推理会话并释放资源
 void YoloRuntime::close() {
   std::lock_guard<std::mutex> lk(g_ort_mu);
   close_locked();
 }
 
+// 加载 ONNX 模型并初始化会话
 bool YoloRuntime::load(const std::string& model_path, const std::string& device) {
   std::lock_guard<std::mutex> lk(g_ort_mu);
   close_locked();
@@ -142,6 +149,7 @@ bool YoloRuntime::load(const std::string& model_path, const std::string& device)
   return true;
 }
 
+// 执行 session
 bool YoloRuntime::run_session(const cv::Mat& frame_bgr, std::vector<float>& output) {
   auto api = ort_api();
   if (!api || !ready_ || !session_) return false;
@@ -196,6 +204,7 @@ bool YoloRuntime::run_session(const cv::Mat& frame_bgr, std::vector<float>& outp
   return true;
 }
 
+// 执行一次 ONNX 推理并返回原始输出张量
 bool YoloRuntime::infer_raw(const cv::Mat& frame_bgr, float min_conf,
                             std::vector<float>& cand, std::vector<float>& confs) {
   cand.clear();
@@ -223,6 +232,7 @@ bool YoloRuntime::infer_raw(const cv::Mat& frame_bgr, float min_conf,
   return true;
 }
 
+// 执行一次 ONNX 推理并返回后处理结果
 bool YoloRuntime::infer(const cv::Mat& frame_bgr, float min_conf,
                         std::vector<YoloCandidate>& out) {
   out.clear();

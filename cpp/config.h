@@ -6,15 +6,18 @@
 
 namespace pl {
 
+// CameraInfo：摄像头设备信息（设备号、名称）
 struct CameraInfo {
   int index;
   std::string name;
   bool hello_supported = false;
   std::string ir_name;
   std::string group_id;
+  // 索引 字符串
   std::string index_string() const { return std::to_string(index); }
 };
 
+// Config：配置结构：封装 config.json 的字段读写与默认值
 struct Config {
   json data;
   std::string path;
@@ -22,39 +25,72 @@ struct Config {
   std::string sample_dir;
   std::string log_path;
 
+  // 加载 ONNX 模型并初始化会话
   static Config load();
+  // 把当前配置序列化写入 config.json
   bool save();
+  // 合并重叠候选框（NMS）
   void merge(const json& patch);
 
+  // 读取存在检测总开关
   bool enabled() const;
+  // 读取观察模式开关
   bool inspect() const;
+  // 读取红外辅助通道开关
   bool use_ir() const;
+  // 读取漏检留样开关
   bool samples() const;
+  // 读取效率模式开关
   bool efficiency_mode() const;
+  // 读取全速模式开关
   bool full_speed() const;
+  // 读取游戏模式三态（auto/always/off）
   std::string game_mode() const;  // auto / always / off
+  // 读取开机自启开关
   bool autostart() const;
+  // 读取开机延迟启动开关
   bool autostart_delay() const;
+  // 读取自动学习开关
   bool auto_learn() const;
+  // 读取自动更新开关
   bool auto_update() const;
+  // 读取自动更新检查间隔小时数
   int update_check_hours() const;
+  // 返回上次检查更新的时间戳
   double update_last_check() const;
+  // 读取更新代理地址
   std::string update_proxy() const;
+  // 读取无人自动锁屏超时秒数
   double timeout() const;
+  // 读取检测轮询间隔秒数
   double interval() const;
+  // 读取 YOLO 置信度阈值
   double yolo_conf() const;
+  // 读取锁屏前亮度提醒提前秒数
   double dim_seconds() const;
+  // 读取键鼠输入宽限窗口秒数
   double input_window() const;
+  // 采样当前输入活跃窗口
   double sample_truth_window() const;
+  // 读取连续判定所需的最小命中次数
   int min_neighbors() const;
+  // 启动 延迟
   int startup_delay() const;
+  // 读取自动学习触发间隔
   int auto_learn_every() const;
+  // 读取摄像头设备编号（字符串形式）
   std::string camera() const;
+  // 读取推理设备偏好（dgpu/igpu/cpu）
   std::string compute_device() const;
+  // 读取已安装模型档位列表
   std::vector<std::string> installed_models() const;
+  // 读取检测组合预设名
   std::string model_preset() const;
+  // 读取人脸模型选择（yunet/scrfd）
   std::string face_model() const;
+  // 按模型键查找本地模型文件路径
   std::string model_path_for(const std::string& dev) const;
+  // 判断某个检测通道是否启用
   bool detector_enabled(const std::string& key) const;
 };
 
@@ -103,6 +139,7 @@ void set_autostart(bool enable);
 struct SingleInstance {
   HANDLE mutex_ = nullptr;
   bool acquired_ = false;
+  // Windows 单实例互斥体，防止重复启动
   explicit SingleInstance(const wchar_t* name);
   ~SingleInstance();
 };

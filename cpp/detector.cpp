@@ -8,6 +8,7 @@
 
 namespace pl {
 
+// 返回模型与级联分类器资源目录
 std::string PersonDetector::assets_dir() {
   for (auto& base : {app_dir(), join_path(app_dir(), "resources\\backend")}) {
     auto d = join_path(base, "assets");
@@ -16,11 +17,13 @@ std::string PersonDetector::assets_dir() {
   return join_path(app_dir(), "assets");
 }
 
+// 构造 PersonDetector：综合存在检测器：按预设装配并融合 YOLO/人脸/姿态/HOG 通道
 PersonDetector::PersonDetector(const Config& cfg, bool debug_mode) {
   configure(cfg);
   debug_mode_ = debug_mode;
 }
 
+// 按配置装配启用的检测通道与阈值
 bool PersonDetector::configure(const Config& cfg) {
   yolo_conf_ = (float)cfg.yolo_conf();
   min_neighbors_ = cfg.min_neighbors();
@@ -45,11 +48,13 @@ bool PersonDetector::configure(const Config& cfg) {
   return yolo_ok;
 }
 
+// 返回当前推理后端标签（DirectML / CPU）
 std::string PersonDetector::backend() const {
   return YoloRuntime::instance().ready() ? YoloRuntime::instance().backend()
                                          : "OpenCV DNN · CPU";
 }
 
+// 加载人脸模型（YuNet 或 SCRFD）
 bool PersonDetector::load_face(const Config& cfg) {
   if (cfg.face_model() == "scrfd") {
     auto scrfd = cfg.model_path_for("scrfd");
@@ -68,6 +73,7 @@ bool PersonDetector::load_face(const Config& cfg) {
   return ok;
 }
 
+// 加载姿态骨架模型
 bool PersonDetector::load_pose(const Config& cfg) {
   if (!cfg.detector_enabled("POSE")) { PoseRuntime::instance().close(); return false; }
   auto p = cfg.model_path_for("pose");
@@ -77,6 +83,7 @@ bool PersonDetector::load_pose(const Config& cfg) {
   return ok;
 }
 
+// 加载 Haar 级联分类器作为回退通道
 bool PersonDetector::load_cascades(const std::string& dir) {
   static const std::pair<const char*, const char*> files[] = {
       {"FACE", "haarcascade_frontalface_default.xml"},
@@ -97,6 +104,7 @@ bool PersonDetector::load_cascades(const std::string& dir) {
   return !cascades_.empty();
 }
 
+// 返回当前启用的检测通道键列表
 std::vector<std::string> PersonDetector::enabled_keys() const {
   std::vector<std::string> out;
   if (YoloRuntime::instance().ready()) out.push_back("YOLO");
@@ -112,6 +120,7 @@ std::vector<std::string> PersonDetector::enabled_keys() const {
   return out;
 }
 
+// 读取存在检测总开关
 bool PersonDetector::enabled(const std::string& key) const {
   if (key == "YOLO") return YoloRuntime::instance().ready();
   if (key == "BODY") return use_hog_ && hog_ready_;
@@ -121,12 +130,14 @@ bool PersonDetector::enabled(const std::string& key) const {
   return it != cascades_.end();
 }
 
+// 从 YOLO 输出中解析人体候选框
 bool PersonDetector::yolo_candidates(const cv::Mat& frame_bgr, float min_conf,
                                      std::vector<float>& cand,
                                      std::vector<float>& confs) {
   return YoloRuntime::instance().infer_raw(frame_bgr, min_conf, cand, confs);
 }
 
+// 返回 Haar 级联分类器的回退检测框
 std::vector<Box> PersonDetector::legacy_boxes(const cv::Mat& frame_bgr, const cv::Mat& gray,
                                               int neighbors,
                                               const std::set<std::string>& flags) {
@@ -187,6 +198,7 @@ std::vector<Box> PersonDetector::legacy_boxes(const cv::Mat& frame_bgr, const cv
   return out;
 }
 
+// 执行一轮多通道检测并输出融合判定结果
 DetectResult PersonDetector::detect(const cv::Mat& frame_bgr) {
   DetectResult res;
   for (auto& k : enabled_keys()) res.counts[k] = 0;
@@ -273,6 +285,7 @@ DetectResult PersonDetector::detect(const cv::Mat& frame_bgr) {
   return res;
 }
 
+// 按通道命中情况与 AND/OR 规则做最终有人/无人判定
 JudgeResult PersonDetector::judge(const std::unordered_map<std::string, int>& counts,
                                   bool ir_enabled) const {
   JudgeResult jr;
@@ -306,6 +319,7 @@ JudgeResult PersonDetector::judge(const std::unordered_map<std::string, int>& co
   return jr;
 }
 
+// 基于红外/Hello 摄像头帧判断是否有人
 bool PersonDetector::detect_ir_person(const cv::Mat& gray, int min_neighbors) {
   if (gray.empty()) return false;
   cv::Mat eq;

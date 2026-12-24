@@ -46,6 +46,7 @@ DEFAULT_CFG = {
 }
 
 
+# 探测本机 MSVC x64 编译器路径
 def find_msvc():
     override = os.environ.get("PRESENCELOCK_MSVC")
     if override:
@@ -82,6 +83,7 @@ def find_msvc():
     raise SystemExit("未找到 MSVC x64 工具链，请安装 VS Build Tools 的 C++ 工作负载或设置 PRESENCELOCK_MSVC")
 
 
+# 把工具链版本字符串转为可排序的数值键
 def _version_key(path):
     parts = path.replace("\\", "/").split("/")
     for p in reversed(parts):
@@ -90,6 +92,7 @@ def _version_key(path):
     return [0]
 
 
+# 探测 Windows 10/11 SDK 根目录
 def find_sdk():
     override = os.environ.get("PRESENCELOCK_SDK")
     if override:
@@ -110,6 +113,7 @@ def find_sdk():
     raise SystemExit("未找到含 C++/WinRT 的 Windows 10 SDK，请安装 Windows 10 SDK 或设置 PRESENCELOCK_SDK")
 
 
+# 提取 SDK 版本号
 def sdk_version(sdk):
     inc = os.path.join(sdk, "Include")
     vers = sorted([v for v in os.listdir(inc)
@@ -120,6 +124,7 @@ def sdk_version(sdk):
     return vers[0]
 
 
+# 查找带 tkinter 与 PyInstaller 的 Python 解释器
 def find_python():
     override = os.environ.get("PRESENCELOCK_PY")
     candidates = []
@@ -144,6 +149,7 @@ def find_python():
     raise SystemExit("未找到同时具备 tkinter 与 PyInstaller 的 Python，请安装 Python 3.13 + PyInstaller 或设置 PRESENCELOCK_PY")
 
 
+# 创建原生窗口并进入消息循环
 def run(cmd, env=None, cwd=ROOT):
     print("+", " ".join(cmd), flush=True)
     r = subprocess.run(cmd, cwd=cwd, env=env)
@@ -151,6 +157,7 @@ def run(cmd, env=None, cwd=ROOT):
         raise SystemExit(f"构建失败: exit={r.returncode}")
 
 
+# 解析命令行参数并分发安装/卸载流程
 def main():
     msvc = find_msvc()
     sdk = find_sdk()

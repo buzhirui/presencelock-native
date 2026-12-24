@@ -298,12 +298,14 @@ comctl32.InitCommonControlsEx.argtypes = [ctypes.POINTER(INITCOMMONCONTROLSEX)]
 comctl32.InitCommonControlsEx.restype = wintypes.BOOL
 
 
+# 设置 Win32 控件文本
 def _set_text(hwnd, text):
     buf = ctypes.create_unicode_buffer(str(text or ""))
     ptr = ctypes.cast(buf, ctypes.c_void_p).value or 0
     user32.SendMessageW(hwnd, WM_SETTEXT, 0, ptr)
 
 
+# 读取 Win32 控件文本
 def _get_text(hwnd):
     n = user32.GetWindowTextLengthW(hwnd)
     buf = ctypes.create_unicode_buffer(n + 1)
@@ -311,20 +313,24 @@ def _get_text(hwnd):
     return buf.value
 
 
+# 读取复选框/单选框选中状态
 def _checked(hwnd):
     return user32.SendMessageW(hwnd, BM_GETCHECK, 0, 0) == 1
 
 
+# 设置复选框/单选框选中状态
 def _set_checked(hwnd, on):
     user32.SendMessageW(hwnd, BM_SETCHECK, 1 if on else 0, 0)
 
 
+# 创建指定高度与粗细的系统字体
 def _font(height, bold=False):
     return gdi32.CreateFontW(-height, 0, 0, 0, FW_BOLD if bold else FW_NORMAL,
                              0, 0, 0, DEFAULT_CHARSET, 0, 0, 0,
                              CLEARTYPE_QUALITY, "Segoe UI")
 
 
+# 弹出文件夹选择对话框
 def _browse_folder(hwnd, current):
     info = BROWSEINFOW()
     info.hwndOwner = hwnd
@@ -350,6 +356,7 @@ class NativeWizard:
     HEADER_H = 74
     FOOTER_Y = 512
 
+    # 初始化向导上下文与控件表
     def __init__(self, ctx):
         self.ctx = ctx  # 由 setup_app 提供的回调与数据字典
         self.hwnd = None
@@ -418,6 +425,7 @@ class NativeWizard:
             user32.DestroyIcon(self.hicon)
         return 0
 
+    # 向当前步骤添加一个原生控件
     def _add(self, cls_name, text, x, y, w, h, style=0, cid=None, font=None):
         hwnd = user32.CreateWindowExW(
             0, cls_name, text,
@@ -432,30 +440,38 @@ class NativeWizard:
             self.controls[cid] = hwnd
         return hwnd
 
+    # 添加静态文本标签
     def _label(self, text, x, y, w, h, cid=None, font=None, style=SS_LEFT | SS_NOPREFIX):
         return self._add("STATIC", text, x, y, w, h, style, cid, font)
 
+    # 添加分组框
     def _group(self, text, x, y, w, h, font=None, cid=None):
         return self._add("BUTTON", text, x, y, w, h, BS_GROUPBOX, cid, font)
 
+    # 添加按钮控件
     def _button(self, text, x, y, w, h, cid, font=None, style=BS_PUSHBUTTON | WS_TABSTOP):
         return self._add("BUTTON", text, x, y, w, h, style, cid, font)
 
+    # 添加复选框
     def _check(self, text, x, y, w, h, cid, font=None):
         return self._add("BUTTON", text, x, y, w, h,
                          BS_AUTOCHECKBOX | WS_TABSTOP, cid, font)
 
+    # 添加单选按钮
     def _radio(self, text, x, y, w, h, cid, font=None):
         return self._add("BUTTON", text, x, y, w, h,
                          BS_AUTORADIOBUTTON | WS_TABSTOP, cid, font)
 
+    # 添加单行编辑框
     def _edit(self, text, x, y, w, h, cid, font=None):
         return self._add("EDIT", text, x, y, w, h,
                          WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, cid, font)
 
+    # 登记当前步骤需要显示/隐藏的控件 ID
     def _set_step_controls(self, name, ids):
         self.step_controls[name] = list(ids)
 
+    # 构建全部安装向导步骤的控件
     def _build(self):
         hdc = user32.GetDC(None)
         dpi = gdi32.GetDeviceCaps(hdc, 88) or 96  # LOGPIXELSX
@@ -632,12 +648,14 @@ class NativeWizard:
             _set_text(self.controls[ID_FINISH_DESC],
                       "卸载完成，PresenceLock 已从计算机中移除。\n漏检样本目录未被删除。")
 
+    # 刷新目标分区可用空间显示
     def refresh_disk(self):
         d = _get_text(self.controls[ID_DIR_EDIT]).strip()
         info = self.ctx["disk_info"](d)
         _set_text(self.controls[ID_NEED_SPACE], f"所需空间：{info['required_mb']:.1f} MB")
         _set_text(self.controls[ID_FREE_SPACE], f"可用空间：{info['free_gb']:.1f} GB")
 
+    # 返回用户在向导中勾选的模型档位
     def selected_models(self):
         keys = self.ctx.get("available_models", [])
         out = []
@@ -647,6 +665,7 @@ class NativeWizard:
                 out.append(key)
         return out
 
+    # 按推荐预设同步模型勾选状态
     def _apply_preset(self, preset):
         keys = self.ctx.get("available_models", [])
         addon_set = set(self.ctx.get("addon_models", ()))
@@ -658,6 +677,7 @@ class NativeWizard:
             _set_checked(self.controls[cid], want)
         self.sync_models()
 
+    # 根据显卡档位与预设同步模型列表
     def sync_models(self):
         keys = self.ctx.get("available_models", [])
         addon_set = set(self.ctx.get("addon_models", ()))
@@ -694,6 +714,7 @@ class NativeWizard:
         user32.EnableWindow(self.controls[ID_BTN_NEXT],
                             1 if any(k in core_keys for k in selected) else 0)
 
+    # 生成安装前确认页的摘要文本
     def ready_summary(self):
         selected = self.selected_models()
         catalog = self.ctx["model_catalog"]
@@ -710,6 +731,7 @@ class NativeWizard:
             _checked(self.controls[ID_OPT_LAUNCH]),
         )
 
+    # 更新安装进度条与提示文本
     def set_progress(self, text, pct=None):
         if text:
             _set_text(self.controls[ID_PROGRESS_TEXT], text)
@@ -717,6 +739,7 @@ class NativeWizard:
             user32.SendMessageW(self.controls[ID_PROGRESS_BAR],
                                 PBM_SETPOS, max(0, min(100, int(pct))), 0)
 
+    # 处理「下一步」按钮点击
     def _on_next(self):
         if self.busy:
             return
@@ -753,6 +776,7 @@ class NativeWizard:
         elif step == "progress" and self.error:
             self._start_worker("install")
 
+    # 处理「上一步」按钮点击
     def _on_prev(self):
         if self.busy:
             return
@@ -763,6 +787,7 @@ class NativeWizard:
         elif self.step == "ready":
             self.show_step("options")
 
+    # 在后台线程启动安装或卸载任务
     def _start_worker(self, action):
         self.busy = True
         self.error = ""
@@ -771,6 +796,7 @@ class NativeWizard:
         self.show_step("uninstall_progress" if action == "uninstall" else "progress")
         self.set_progress("正在准备…", 2)
 
+        # 解析安装目标路径
         def target():
             try:
                 if action == "install":
@@ -793,6 +819,7 @@ class NativeWizard:
         self.worker = threading.Thread(target=target, daemon=True)
         self.worker.start()
 
+    # 原生向导窗口过程：处理控件通知与进度消息
     def _wndproc(self, hwnd, msg, wparam, lparam):
         if msg == WM_CTLCOLORSTATIC:
             gdi32.SetBkMode(wintypes.HDC(wparam), TRANSPARENT)
@@ -865,5 +892,6 @@ class NativeWizard:
         return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
 
 
+# 对外入口：运行原生安装向导
 def run_native_wizard(ctx):
     return NativeWizard(ctx).run()

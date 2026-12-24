@@ -28,6 +28,7 @@ DIGCF_PRESENT = 0x2
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 
 
+# 把 GUID 字符串转为 Windows GUID 结构
 def _guid(s):
     class GUID(ctypes.Structure):
         _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD),
@@ -148,6 +149,7 @@ def parent_executable():
     return ""
 
 
+# 打开 HKCU 下 GPU 偏好设置注册表键
 def _open_user_key():
     import winreg
     return winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, REG_PATH, 0,

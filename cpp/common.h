@@ -218,6 +218,7 @@ struct Box {
     return x == o.x && y == o.y && w == o.w && h == o.h && key == o.key;
   }
 };
+// BoxHash：检测框哈希函子，用于跨帧去重
 struct BoxHash {
   size_t operator()(const Box& b) const {
     size_t h = std::hash<int>()(b.x) ^ (std::hash<int>()(b.y) << 1) ^

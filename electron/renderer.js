@@ -30,18 +30,23 @@ const PRESETS = [
     needs: ['scrfd', 'pose'], face_model: 'scrfd', pose: true },
 ];
 
+// 向 C++ 宿主发送一条 window.pl 命令
 function send(cmd) { window.pl.send(cmd); }
 
+// 设置胶囊开关的开启样式
 function setSwitch(el, on) { el.classList.toggle('on', !!on); }
 
+// 格式化延迟秒数为界面文本
 function formatDelay(v) { return Number(v) <= 0 ? '不延迟' : `${Math.round(v)}s`; }
 
+// 根据开机自启状态同步延迟启动控件的可用性
 function syncStartupDelayLock() {
   const locked = !autostart;
   $('s-startup-delay').disabled = locked;
   $('startup-delay-item').classList.toggle('is-disabled', locked);
 }
 
+// 根据运行模式同步检测间隔控件的可用性
 function syncIntervalLock() {
   const on = !!(cfg && cfg.full_speed);
   setSwitch($('fs-switch'), on);
@@ -50,6 +55,7 @@ function syncIntervalLock() {
   $('v-interval').textContent = on ? '全速' : `${Number(cfg.interval).toFixed(1)}s`;
 }
 
+// 根据模式同步暗屏提醒控件的可用性
 function syncDimLock() {
   const maxDim = Math.max(1, Math.min(15, Math.round(Number(cfg.timeout) || 30)));
   const el = $('s-dim');
@@ -64,12 +70,14 @@ function syncDimLock() {
   }
 }
 
+// 获取下拉框中当前选中摄像头的元信息
 function selectedCameraInfo() {
   const sel = $('s-camera');
   const cameras = sel._cameras || [];
   return cameras.find((c) => String(c.index ?? c[0]) === String(sel.value)) || null;
 }
 
+// 按摄像头能力同步红外通道控件显示
 function syncIRRow() {
   const info = selectedCameraInfo();
   const supported = !!(info && (info.hello_supported || info.helloSupported));
@@ -78,6 +86,7 @@ function syncIRRow() {
   setSwitch($('c-use-ir'), supported && !!cfg.use_ir);
 }
 
+// 根据物理显卡数量同步推理设备选择项
 function syncGPURow() {
   const row = $('gpu-row');
   if (!row) return;
@@ -105,6 +114,7 @@ function syncGPURow() {
   $('v-gpu').textContent = sel.selectedOptions[0].textContent.split(' · ')[0];
 }
 
+// 按已安装模型同步检测组合选项与提示文案
 function syncPresetRow() {
   const row = $('preset-row');
   if (!row || !cfg || !cfg.detectors) return;
@@ -135,6 +145,7 @@ function syncPresetRow() {
 
 let recentProcs = [];
 
+// 读取并规范化程序清单规则（仅保留 match 字段）
 function getRules() {
   const r = cfg && cfg.process_rules;
   if (!Array.isArray(r)) return [];
@@ -142,6 +153,7 @@ function getRules() {
           .map((x) => ({ match: x.match.trim() }));
 }
 
+// 生成程序清单规则的错误/提示文案
 function ruleTip(text) {
   const el = $('rule-tip');
   if (!el) return;
@@ -150,17 +162,20 @@ function ruleTip(text) {
   if (text) setTimeout(() => { el.hidden = true; }, 4000);
 }
 
+// 把程序清单规则写回配置并刷新列表
 function saveRules(rules) {
   cfg.process_rules = rules;
   patchConfig({ process_rules: rules });
   renderRules();
 }
 
+// 把程序完整路径缩短为显示名
 function shortRuleName(match) {
   const parts = match.replace(/\//g, '\\').split('\\');
   return parts[parts.length - 1] || match;
 }
 
+// 根据程序名生成列表图标字符
 function ruleIcon(text) {
   const ch = (text || '?').trim()[0] || '?';
   const el = document.createElement('span');
@@ -176,6 +191,7 @@ function ruleIcon(text) {
   return el;
 }
 
+// 同步程序清单复选框的全选状态
 function syncRuleSelection() {
   const checks = Array.from(document.querySelectorAll('#rule-list .rule-check'));
   const n = checks.filter((c) => c.checked).length;
@@ -188,6 +204,7 @@ function syncRuleSelection() {
   if (all) all.checked = checks.length > 0 && n === checks.length;
 }
 
+// 渲染「游戏模式 → 程序清单」表格
 function renderRules() {
   const list = $('rule-list');
   if (!list) return;
@@ -241,12 +258,14 @@ function renderRules() {
   });
 }
 
+// 判断进程是否为系统关键进程（不允许添加）
 function isSystemProc(p) {
   const s = (p.path || '').toLowerCase();
   return s.includes('\\windows\\') || s.includes('\\programdata\\') ||
     /^(svchost|dllhost|runtimebroker|conhost|dwm|sihost|ctfmon|searchindexer|spoolsv|audiodg)\.exe$/i.test(p.exe || '');
 }
 
+// 渲染最近运行程序列表供快速添加
 function renderRecentProcs() {
   const box = $('rule-recent-list');
   if (!box) return;
@@ -291,6 +310,7 @@ async function loadRecentProcs() {
   renderRecentProcs();
 }
 
+// 打开添加程序弹窗
 function openRuleModal() {
   $('rule-modal-title').textContent = '添加程序';
   $('rule-match').value = '';
@@ -300,10 +320,12 @@ function openRuleModal() {
   setTimeout(() => $('rule-match').focus(), 30);
 }
 
+// 关闭添加程序弹窗
 function closeRuleModal() {
   $('rule-modal').hidden = true;
 }
 
+// 保存弹窗中输入的程序规则
 function saveRuleModal() {
   const m = $('rule-match').value.trim();
   if (!m) {
@@ -319,18 +341,21 @@ function saveRuleModal() {
   ruleTip(`已添加：${m}，运行时暂停检测`);
 }
 
+// 刷新滑块已填充部分的高亮样式
 function updateSliderFill(el) {
   const pct = (Number(el.value) - Number(el.min)) / (Number(el.max) - Number(el.min)) * 100;
   el.style.setProperty('--pct', pct.toFixed(1) + '%');
 }
 
-function patchConfig(patch, delay = 0) {
+// 把配置增量下发给 C++ 宿主并按需延迟提交
+function patchConfig(patch, delay = 0) {  // 增量配置先缓存在前端，再合并下发，避免拖动滑块时频繁重写文件
   const apply = () => send({ cmd: 'set_config', patch });
   if (delay <= 0) { apply(); return; }
   clearTimeout(debounceTimer[patch._key || 'default']);
   debounceTimer[patch._key || 'default'] = setTimeout(apply, delay);
 }
 
+// 用后端配置同步所有控件显示状态
 function syncControls() {
   if (!cfg || !cfg.detectors) return;
   setSwitch($('master-switch'), enabled);
@@ -386,6 +411,7 @@ function syncControls() {
   renderRules();
 }
 
+// 渲染关于页的自动更新状态与按钮
 function renderUpdate(u) {
   const el = $('update-status');
   const btn = $('btn-apply-update');
@@ -395,6 +421,7 @@ function renderUpdate(u) {
   if (btn) btn.hidden = !u.ready;
 }
 
+// 根据后端状态快照刷新监控画面、倒计时与状态栏
 function renderState(s) {
   state = s;
   if (!s) return;
@@ -498,7 +525,8 @@ function renderState(s) {
   banner.textContent = text;
 }
 
-function handleMessage(msg) {
+// 分发 C++ 宿主推送的状态、配置与异步调用结果
+function handleMessage(msg) {  // 宿主推送通道：state / config / hello / invoke 结果均在此分发
   switch (msg.type) {
     case 'hello':
       cfg = msg.config || {};
@@ -598,6 +626,7 @@ function handleMessage(msg) {
   }
 }
 
+// 渲染摄像头下拉框
 function renderCameras(cameras) {
   const sel = $('s-camera');
   sel._cameras = cameras;
@@ -626,6 +655,7 @@ function renderCameras(cameras) {
   renderRules();
 }
 
+// 渲染漏检留样复核列表
 function renderReviewList(items) {
   const box = $('review-list');
   box.innerHTML = '';
@@ -654,6 +684,7 @@ function renderReviewList(items) {
   }
 }
 
+// 绑定全部页面切换、控件变更与按钮点击事件
 function bindEvents() {
   // 导航
   document.querySelectorAll('.nav-item').forEach((b) => {
@@ -885,6 +916,7 @@ function bindEvents() {
   }
 }
 
+// 切换浅色/深色主题样式
 function applyTheme(dark) {
   document.documentElement.classList.toggle('dark', !!dark);
 }
@@ -892,6 +924,7 @@ function applyTheme(dark) {
 if (window.matchMedia) {
   applyTheme(window.matchMedia('(prefers-color-scheme: dark)').matches);
 }
+// 注册双消息通道并通知宿主前端已就绪
 function initBridge() {
   if (!window.pl || window.__plUiReady) return;
   window.__plUiReady = true;
@@ -899,7 +932,7 @@ function initBridge() {
   window.pl.onTheme((msg) => applyTheme(msg && msg.dark));
   window.pl.info().then((info) => applyTheme(info && info.dark)).catch(() => {});
   bindEvents();
-  send({ cmd: '__ui_ready' });
+  send({ cmd: '__ui_ready' });  // 通知 C++ 宿主可以推送 hello 与初始状态
 }
 window.__plBridgeInit = initBridge;
 if (window.pl) initBridge();

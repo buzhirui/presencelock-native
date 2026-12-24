@@ -175,60 +175,89 @@ bool sample_dir_usable(const std::string& p) {
   return directory_writable(p);
 }
 
+// 读取摄像头设备编号（字符串形式）
 std::string Config::camera() const { return text(data, "camera", "3"); }
+// 读取推理设备偏好（dgpu/igpu/cpu）
 std::string Config::compute_device() const {
   auto d = to_lower(text(data, "compute_device", "auto"));
   if (d == "dgpu" || d == "igpu" || d == "cpu" || d == "auto") return d;
   return "auto";
 }
 
+// 读取检测组合预设名
 std::string Config::model_preset() const {
   return to_lower(text(data, "model_preset", "balanced"));
 }
 
+// 读取人脸模型选择（yunet/scrfd）
 std::string Config::face_model() const {
   auto f = to_lower(text(data, "face_model", "yunet"));
   return (f == "scrfd") ? "scrfd" : "yunet";
 }
+// 读取存在检测总开关
 bool Config::enabled() const { return boolean(data, "enabled", true); }
+// 读取观察模式开关
 bool Config::inspect() const { return boolean(data, "inspect", false); }
+// 读取红外辅助通道开关
 bool Config::use_ir() const { return boolean(data, "use_ir", false); }
+// 读取漏检留样开关
 bool Config::samples() const { return boolean(data, "samples", true); }
+// 读取效率模式开关
 bool Config::efficiency_mode() const { return boolean(data, "efficiency_mode", true); }
+// 读取全速模式开关
 bool Config::full_speed() const { return boolean(data, "full_speed", false); }
+// 读取游戏模式三态（auto/always/off）
 std::string Config::game_mode() const {
   auto m = to_lower(text(data, "game_mode", "auto"));
   if (m == "always" || m == "off") return m;
   return "auto";
 }
+// 读取开机自启开关
 bool Config::autostart() const { return boolean(data, "autostart", false); }
+// 读取开机延迟启动开关
 bool Config::autostart_delay() const { return boolean(data, "autostart_delay", false); }
+// 读取自动学习开关
 bool Config::auto_learn() const { return boolean(data, "auto_learn", false); }
+// 读取自动更新开关
 bool Config::auto_update() const { return boolean(data, "auto_update", true); }
+// 读取自动更新检查间隔小时数
 int Config::update_check_hours() const {
   return std::max(1, std::min(72, integer(data, "update_check_hours", 12)));
 }
+// 返回上次检查更新的时间戳
 double Config::update_last_check() const { return num(data, "update_last_check", 0.0); }
+// 读取更新代理地址
 std::string Config::update_proxy() const { return trim(text(data, "update_proxy", "")); }
+// 读取无人自动锁屏超时秒数
 double Config::timeout() const { return std::max(1.0, num(data, "timeout", 30.0)); }
+// 读取检测轮询间隔秒数
 double Config::interval() const {
   if (!data.contains("interval") || data["interval"].is_null()) return 1.0;
   return std::max(0.0, num(data, "interval", 1.0));
 }
+// 读取 YOLO 置信度阈值
 double Config::yolo_conf() const { return std::max(0.1, std::min(0.95, num(data, "yolo_conf", 0.5))); }
+// 读取锁屏前亮度提醒提前秒数
 double Config::dim_seconds() const { return std::max(1.0, std::min(15.0, num(data, "dim_seconds", 3.0))); }
+// 读取键鼠输入宽限窗口秒数
 double Config::input_window() const { return std::max(0.0, num(data, "input_window", 2.0)); }
+// 采样当前输入活跃窗口
 double Config::sample_truth_window() const {
   return std::max(0.0, num(data, "sample_truth_window", input_window()));
 }
+// 读取连续判定所需的最小命中次数
 int Config::min_neighbors() const { return std::max(1, std::min(8, integer(data, "min_neighbors", 3))); }
+// 启动 延迟
 int Config::startup_delay() const { return std::max(0, std::min(300, integer(data, "startup_delay", 0))); }
+// 读取自动学习触发间隔
 int Config::auto_learn_every() const { return std::max(1, integer(data, "auto_learn_every", 10)); }
+// 判断某个检测通道是否启用
 bool Config::detector_enabled(const std::string& key) const {
   if (!data.contains("detectors") || !data["detectors"].is_object()) return false;
   return boolean(data["detectors"], key.c_str(), false);
 }
 
+// 读取已安装模型档位列表
 std::vector<std::string> Config::installed_models() const {
   std::vector<std::string> out;
   if (!data.contains("installed_models") || !data["installed_models"].is_array()) return out;
@@ -238,6 +267,7 @@ std::vector<std::string> Config::installed_models() const {
   return out;
 }
 
+// 按模型键查找本地模型文件路径
 std::string Config::model_path_for(const std::string& dev) const {
   std::string rel;
   if (data.contains("model_paths") && data["model_paths"].is_object()) {
@@ -273,6 +303,7 @@ std::string Config::model_path_for(const std::string& dev) const {
   return join_path(bases[0], "models\\yolov8n.onnx");
 }
 
+// 加载 ONNX 模型并初始化会话
 Config Config::load() {
   Config c;
   c.path = config_path();
@@ -321,6 +352,7 @@ Config Config::load() {
   return c;
 }
 
+// 把当前配置序列化写入 config.json
 bool Config::save() {
   try {
     auto tmp = path + ".tmp";
@@ -340,6 +372,7 @@ bool Config::save() {
   }
 }
 
+// 合并重叠候选框（NMS）
 void Config::merge(const json& patch) {
   if (!patch.is_object()) return;
   for (auto it = patch.begin(); it != patch.end(); ++it) {
@@ -480,7 +513,7 @@ bool wildcard_match_i(const std::string& text, const std::string& pattern) {
 // 用户自定义游戏模式程序：action=pause 暂停指定范围；action=keep 保持检测（排除内置误判）
 // match 支持 exe 名精确匹配、路径片段、以 \ 结尾的目录前缀、以及 * / ? 通配符；keep 优先于 pause
 // scope 仅对 pause 有意义：camera=停推理并释放摄像头，timer=冻结锁屏计时；缺省视为两者全选
-RuleMatch evaluate_process_rules(const std::string& path,
+RuleMatch evaluate_process_rules(const std::string& path,  // 规则缺省 action 视为 pause，缺省 scope 视为 camera+timer
                                  const std::string& exe,
                                  const json& rules) {
   RuleMatch out;
@@ -735,10 +768,12 @@ void set_autostart(bool enable) {
   RegCloseKey(key);
 }
 
+// 构造 SingleInstance：Windows 单实例互斥体，防止重复启动
 SingleInstance::SingleInstance(const wchar_t* name) {
   mutex_ = CreateMutexW(nullptr, TRUE, name);
   acquired_ = mutex_ && GetLastError() != ERROR_ALREADY_EXISTS;
 }
+// 释放 SingleInstance 持有的资源
 SingleInstance::~SingleInstance() {
   if (acquired_ && mutex_) ReleaseMutex(mutex_);
   if (mutex_) CloseHandle(mutex_);

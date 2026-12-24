@@ -7,28 +7,36 @@
 
 namespace pl {
 
+// DetectResult：单轮多通道检测结果（各通道命中框与置信度）
 struct DetectResult {
   std::vector<Box> boxes;
   std::unordered_map<std::string, int> counts;
   std::unordered_map<Box, float, BoxHash> scores;
 };
 
+// JudgeResult：存在判定结果（有人/无人、命中通道与稳定标记）
 struct JudgeResult {
   bool person = false;
   bool dual_ready = false;
   std::string gate;
 };
 
+// PersonDetector：综合存在检测器：按预设装配并融合 YOLO/人脸/姿态/HOG 通道
 class PersonDetector {
  public:
   PersonDetector(const Config& cfg, bool debug_mode);
+  // 按配置装配启用的检测通道与阈值
   bool configure(const Config& cfg);
   void set_debug(bool on) { debug_mode_ = on; }
   void set_yolo_conf(float c) { yolo_conf_ = c; }
   void set_min_neighbors(int n) { min_neighbors_ = n; }
+  // 返回当前推理后端标签（DirectML / CPU）
   std::string backend() const;
+  // 返回当前启用的检测通道键列表
   std::vector<std::string> enabled_keys() const;
+  // 读取存在检测总开关
   bool enabled(const std::string& key) const;
+  // 执行一轮多通道检测并输出融合判定结果
   DetectResult detect(const cv::Mat& frame_bgr);
   JudgeResult judge(const std::unordered_map<std::string, int>& counts,
                     bool ir_enabled = false) const;
@@ -39,12 +47,17 @@ class PersonDetector {
   std::vector<Box> legacy_boxes(const cv::Mat& frame_bgr, const cv::Mat& gray,
                                 int neighbors, const std::set<std::string>& flags);
 
+  // 返回模型与级联分类器资源目录
   static std::string assets_dir();
+  // 基于红外/Hello 摄像头帧判断是否有人
   static bool detect_ir_person(const cv::Mat& gray, int min_neighbors);
 
  private:
+  // 加载 Haar 级联分类器作为回退通道
   bool load_cascades(const std::string& dir);
+  // 加载人脸模型（YuNet 或 SCRFD）
   bool load_face(const Config& cfg);
+  // 加载姿态骨架模型
   bool load_pose(const Config& cfg);
   bool face_gpu_ready_ = false;
   bool pose_ready_ = false;

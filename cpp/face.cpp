@@ -18,14 +18,18 @@ const OrtApi* face_ort() {
 constexpr int FACE_SIZE = 640;
 }  // namespace
 
+// 返回全局单例实例
 FaceRuntime& FaceRuntime::instance() {
   static FaceRuntime inst;
   return inst;
 }
 
+// 构造 FaceRuntime：人脸检测运行时，封装 YuNet / SCRFD 的 ONNX 推理
 FaceRuntime::FaceRuntime() {}
+// 释放 FaceRuntime 持有的资源
 FaceRuntime::~FaceRuntime() { close(); }
 
+// 按需动态加载 ONNX Runtime 与 DirectML DLL
 bool FaceRuntime::ensure_dll() {
   if (g_face_ort_base) return true;
   std::wstring dll = to_wide(join_path(app_dir(), "onnxruntime.dll"));
@@ -46,6 +50,7 @@ bool FaceRuntime::ensure_dll() {
   return true;
 }
 
+// 在持锁状态下释放推理会话内部资源
 void FaceRuntime::close_locked() {
   auto api = face_ort();
   if (api && session_) api->ReleaseSession((OrtSession*)session_);
@@ -55,11 +60,13 @@ void FaceRuntime::close_locked() {
   ready_ = false;
 }
 
+// 关闭推理会话并释放资源
 void FaceRuntime::close() {
   std::lock_guard<std::mutex> lk(g_face_mu);
   close_locked();
 }
 
+// 加载 ONNX 模型并初始化会话
 bool FaceRuntime::load(const std::string& model_path, const std::string& device,
                        const std::string& kind) {
   std::lock_guard<std::mutex> lk(g_face_mu);
@@ -129,6 +136,7 @@ bool FaceRuntime::load(const std::string& model_path, const std::string& device,
   return true;
 }
 
+// 执行一轮多通道检测并输出融合判定结果
 bool FaceRuntime::detect(const cv::Mat& frame_bgr, float min_conf,
                          std::vector<FaceBox>& out) {
   out.clear();

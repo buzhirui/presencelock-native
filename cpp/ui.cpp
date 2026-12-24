@@ -20,7 +20,7 @@ namespace pl {
 namespace {
 
 constexpr int WM_APP_STATE = WM_APP + 1;
-constexpr int WM_APP_FRAME = WM_APP + 2;
+constexpr int WM_APP_FRAME = WM_APP + 2;  // 帧更新走 UI 线程投递，避免跨线程直接操作 WebView2
 constexpr int WM_TRAY = WM_APP + 3;
 constexpr int ID_TRAY_OPEN = 2001, ID_TRAY_ENABLE = 2002, ID_TRAY_QUIT = 2003,
               ID_TRAY_GAME = 2004;
@@ -221,20 +221,25 @@ const wchar_t* kBridgeScript = LR"JS(
 
 }  // namespace
 
+// 构造 Ui：WebView2 宿主与托盘界面类，负责本地资源映射与双向消息桥接
 Ui::Ui(App* app) : app_(app) {}
 
+// 释放 Ui 持有的资源
 Ui::~Ui() { destroy(); }
 
+// 返回界面资源目录
 std::wstring Ui::ui_dir() const {
   return to_wide(join_path(app_dir(), "resources\\ui"));
 }
 
+// 返回 WebView2 用户数据目录
 std::wstring Ui::user_data_dir() const {
   const char* local = std::getenv("LOCALAPPDATA");
   std::string base = local ? local : app_dir();
   return to_wide(join_path(join_path(base, "PresenceLock"), "WebView2"));
 }
 
+// 创建 WinRT 设备枚举/采集对象
 bool Ui::create(HINSTANCE inst, int show_cmd) {
   inst_ = inst;
   show_cmd_ = show_cmd;
@@ -275,6 +280,7 @@ bool Ui::create(HINSTANCE inst, int show_cmd) {
   return true;
 }
 
+// 初始化 WebView2 环境、宿主与本地资源映射
 void Ui::init_webview() {
   std::wstring data_dir = user_data_dir();
   fs::create_directories(fs::u8path(to_utf8(data_dir)));
@@ -383,6 +389,7 @@ void Ui::init_webview() {
   }
 }
 
+// 向 WebView2 页面投递 JSON 消息
 void Ui::post_json(const json& msg) {
   if (!webview_ || !webview_ready_) return;
   json envelope = {{"channel", "data"}, {"data", msg}};
@@ -391,6 +398,7 @@ void Ui::post_json(const json& msg) {
   if (FAILED(hr)) log_warn("PostWebMessageAsJson(data) 失败 hr=" + std::to_string((long)hr));
 }
 
+// 向前端推送当前系统主题
 void Ui::push_theme() {
   if (!webview_ || !webview_ready_) return;
   json env = {{"channel", "theme"}, {"data", {{"dark", dark_}}}};
@@ -398,6 +406,7 @@ void Ui::push_theme() {
   if (FAILED(hr)) log_warn("PostWebMessageAsJson(theme) 失败 hr=" + std::to_string((long)hr));
 }
 
+// 向前端推送初始设备信息（摄像头、显卡、版本）
 void Ui::send_hello(const MonitorState& s) {
   json cameras = json::array();
   for (const auto& c : s.cameras) {
@@ -427,6 +436,7 @@ void Ui::send_hello(const MonitorState& s) {
              {"gpus", gpus}});
 }
 
+// 把最新状态应用到界面控件
 void Ui::apply_state(const MonitorState& s) {
   state_ = s;
   // 记录最近一个用户使用的外部程序，供主界面「记住当前程序」使用
@@ -482,6 +492,7 @@ void Ui::apply_state(const MonitorState& s) {
   check_learn_result();
 }
 
+// 读取并推送异步学习结果
 void Ui::check_learn_result() {
   if (state_.learn_result.is_null() || state_.learn_result.empty()) return;
   std::string sig = state_.learn_result.dump();
@@ -490,6 +501,7 @@ void Ui::check_learn_result() {
   post_json({{"type", "learn"}, {"result", state_.learn_result}});
 }
 
+// 设置 画面
 void Ui::set_frame(const cv::Mat& frame_bgr, const std::vector<Box>& boxes, bool debug) {
   if (!webview_ || !webview_ready_ || frame_bgr.empty()) return;
   double now = monotonic_sec();
@@ -546,14 +558,19 @@ void Ui::set_frame(const cv::Mat& frame_bgr, const std::vector<Box>& boxes, bool
     delete js;
 }
 
+// 向前端推送学习进度
 void Ui::set_learning_progress(int done, int total) {
   post_json({{"type", "learn_progress"}, {"done", done}, {"total", total}});
 }
 
+// 显示关于信息或打开相关内容
 void Ui::show_about() {}
+// 重新枚举本机摄像头设备
 void Ui::refresh_camera_list(const MonitorState&) {}
+// 刷新留样列表并推送给前端
 void Ui::refresh_sample_list(const MonitorState&) {}
 
+// 组装留样复核所需的 JSON 数据
 json Ui::review_payload(const std::string& action, const std::string& sample,
                         const std::string& label) const {
   json out = {{"type", "review"}};
@@ -595,6 +612,7 @@ json Ui::review_payload(const std::string& action, const std::string& sample,
   return out;
 }
 
+// 回复一次前端 invoke 调用
 void Ui::reply(int id, const json& result) {
   if (!webview_ || !webview_ready_) return;
   json msg = {{"channel", "reply"}, {"id", id}, {"result", result}};
@@ -603,6 +621,7 @@ void Ui::reply(int id, const json& result) {
   if (FAILED(hr)) log_warn("PostWebMessageAsJson(reply) 失败 hr=" + std::to_string((long)hr));
 }
 
+// 处理来自前端的异步 invoke 请求并回复结果
 void Ui::on_invoke(int id, const std::string& method, const json& arg) {
   try {
   (void)arg;
@@ -666,7 +685,7 @@ void Ui::on_invoke(int id, const std::string& method, const json& arg) {
   } else if (method == "restart") {
     reply(id, {{"ok", true}});
     app_->restart();
-  } else if (method == "checkUpdate") {
+  } else if (method == "checkUpdate") {  // 关于页手动触发一次更新检查
     reply(id, {{"ok", true}});
     app_->check_update(true);
   } else if (method == "applyUpdate") {
@@ -684,6 +703,7 @@ void Ui::on_invoke(int id, const std::string& method, const json& arg) {
   }
 }
 
+// 处理来自前端的 window.pl.send 命令
 void Ui::on_cmd(const json& cmd) {
   try {
   if (!cmd.is_object() || !cmd.contains("cmd")) return;
@@ -692,7 +712,7 @@ void Ui::on_cmd(const json& cmd) {
     log_info("WebView2 前端桥接已就绪");
     return;
   }
-  if (c == "__ui_ready") {
+  if (c == "__ui_ready") {  // 前端脚本加载完毕，此时推送 hello 与初始状态
     log_info("WebView2 页面初始化完成，等待导航完成后推送 hello");
     return;
   }
@@ -734,6 +754,7 @@ void Ui::on_cmd(const json& cmd) {
   }
 }
 
+// 解析 WebView2 发来的 JSON 消息并分发
 void Ui::on_web_message(const std::wstring& text) {
   std::string raw = to_utf8(text);
   log_info("WebView2 收到前端消息: " + raw.substr(0, 200));
@@ -748,6 +769,7 @@ void Ui::on_web_message(const std::wstring& text) {
   }
 }
 
+// 采样最近运行的前台程序
 void Ui::sample_recent_processes() {
   double now = monotonic_sec();
   if (now - last_proc_sample_ < 1.0 && !recent_procs_.empty()) return;
@@ -797,6 +819,7 @@ void Ui::sample_recent_processes() {
   if (recent_procs_.size() > 40) recent_procs_.resize(40);
 }
 
+// 弹出托盘右键菜单
 void Ui::show_tray_menu() {
   HMENU menu = CreatePopupMenu();
   AppendMenuW(menu, MF_STRING, ID_TRAY_OPEN, L"打开主界面");
@@ -832,11 +855,13 @@ void Ui::show_tray_menu() {
   }
 }
 
+// 显示并激活主窗口
 void Ui::show_window() {
   ShowWindow(hwnd_, SW_RESTORE);
   SetForegroundWindow(hwnd_);
 }
 
+// 向任务栏通知区域注册托盘图标
 void Ui::add_tray_icon() {
   if (!tray_.hIcon) tray_.hIcon = load_app_icon(inst_);
   BOOL ok = Shell_NotifyIconW(NIM_ADD, &tray_);
@@ -850,6 +875,7 @@ void Ui::add_tray_icon() {
   else log_warn("托盘图标注册失败 err=" + std::to_string(GetLastError()));
 }
 
+// 主窗口过程：处理托盘、WebView2 帧投递与系统消息
 LRESULT CALLBACK Ui::wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   Ui* self = reinterpret_cast<Ui*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
   if (msg == WM_NCCREATE) {
@@ -861,6 +887,7 @@ LRESULT CALLBACK Ui::wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
+// 处理 Win32 窗口消息或异步完成通知
 LRESULT Ui::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   // 资源管理器重启后重建托盘图标
   if (taskbar_created_msg_ && msg == taskbar_created_msg_) {
@@ -945,6 +972,7 @@ LRESULT Ui::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   }
 }
 
+// 运行 Win32 消息循环
 void Ui::run_message_loop() {
   MSG msg{};
   while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
@@ -953,6 +981,7 @@ void Ui::run_message_loop() {
   }
 }
 
+// 释放 WinRT 对象与异步任务
 void Ui::destroy() {
   if (webview_ && !msg_token_.value) {
     webview_->remove_WebMessageReceived(msg_token_);

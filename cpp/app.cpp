@@ -19,16 +19,19 @@ std::string device_label(const std::string& dev) {
 }
 }  // namespace
 
+// 构造 App：主应用类：统筹监控、配置、更新与前端桥接
 App::App() {
   cfg_ = Config::load();
   Logger::instance().init(cfg_.sample_dir);
 }
+// 释放 App 持有的资源
 App::~App() {
   stop_ = true;
-  release_cameras();
+  release_cameras();  // 让出摄像头与红外设备，避免锁屏后仍被占用
   if (dimmer_) dimmer_->restore();
 }
 
+// 启动应用：初始化 UI、托盘与监控线程，进入 Win32 消息循环
 int App::run(bool tray_only, bool startup_delay) {
   startup_delay_ = startup_delay || tray_only;
   enabled_ = cfg_.enabled();
@@ -76,12 +79,14 @@ int App::run(bool tray_only, bool startup_delay) {
   return 0;
 }
 
+// 按当前配置（预设、推理设备、模型）重建综合存在检测器
 bool App::build_detector() {
   detector_ = std::make_unique<PersonDetector>(cfg_, debug_.load());
   log_info("YOLO 推理后端：" + detector_->backend() + "（设备=" + cfg_.compute_device() + "）");
   return YoloRuntime::instance().ready();
 }
 
+// 打开配置指定的摄像头并设置采集参数
 void App::init_camera() {
   devices_ = list_camera_devices();
   auto idx = resolve_camera(cfg_.camera(), devices_);
@@ -104,6 +109,7 @@ void App::init_camera() {
   update_camera_list();
 }
 
+// 按配置同步红外/Hello 摄像头通道
 void App::sync_ir() {
   bool want = cfg_.use_ir() && enabled_;
   if (!want) {
@@ -137,12 +143,14 @@ void App::sync_ir() {
   }
 }
 
+// 释放主摄像头与红外通道，供锁屏/停用/游戏模式让出硬件
 void App::release_cameras() {
   if (cap_.isOpened()) cap_.release();
   if (ir_capture_) { ir_capture_->close(); ir_capture_.reset(); }
   ir_active_ = false;
 }
 
+// 刷新摄像头列表并推送给前端
 void App::update_camera_list() {
   MonitorState s = state_snapshot();
   if (ui_) {
@@ -151,6 +159,7 @@ void App::update_camera_list() {
   }
 }
 
+// 生成推送给前端的完整状态快照（含倒计时、检测框、版本与更新状态）
 MonitorState App::state_snapshot() const {
   MonitorState s;
   {
@@ -210,12 +219,14 @@ MonitorState App::state_snapshot() const {
   return s;
 }
 
+// 把状态快照投递到 UI 线程并推送给 WebView2 前端
 void App::post_state(const MonitorState& s) {
   if (!hwnd_ || !IsWindow(hwnd_)) return;
   auto* p = new MonitorState(s);
   if (!PostMessageW(hwnd_, WM_APP_STATE, (WPARAM)p, 0)) delete p;
 }
 
+// 开关存在检测，停用时不读帧并释放摄像头
 void App::set_enabled(bool v) {
   enabled_ = v;
   {
@@ -229,6 +240,7 @@ void App::set_enabled(bool v) {
   post_state(state_snapshot());
 }
 
+// 开关调试信息输出
 void App::set_debug(bool v) {
   debug_ = v;
   if (detector_) detector_->set_debug(v);
@@ -237,6 +249,7 @@ void App::set_debug(bool v) {
   post_state(state_snapshot());
 }
 
+// 开关观察模式（仅观察不触发锁屏）
 void App::set_inspect(bool v) {
   inspect_ = v;
   std::lock_guard<std::mutex> lk(cfg_mu_);
@@ -245,6 +258,7 @@ void App::set_inspect(bool v) {
   post_state(state_snapshot());
 }
 
+// 应用前端下发的配置补丁并持久化，必要时重建检测器
 void App::apply_config_patch(const json& patch) {
   std::string old_camera, old_dev;
   bool old_ir = false, old_eff = false;
@@ -305,10 +319,13 @@ void App::apply_config_patch(const json& patch) {
   post_state(state_snapshot());
 }
 
+// 替换当前配置对象并触发重载
 void App::set_config(json patch) { apply_config_patch(patch); }
 
+// 打开指定摄像头设备
 void App::open_camera() { init_camera(); }
 
+// 在资源管理器中打开指定目录
 void App::open_dir(const std::string& which) {
   std::string dir = which == "log" ? dirname_of(cfg_.log_path) : cfg_.sample_dir;
   std::error_code ec;
@@ -316,12 +333,14 @@ void App::open_dir(const std::string& which) {
   ShellExecuteW(nullptr, L"open", to_wide(dir).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
+// 启动一次样本学习任务
 void App::start_learn() {
   if (learning_) return;
   learning_ = true;
   std::thread([this] { learn_thread(); }).detach();
 }
 
+// 后台线程：对留样帧执行回放学习并统计结果
 void App::learn_thread() {
   auto res = learn_from_samples(cfg_, *detector_,
       [this](int d, int t) { if (ui_) ui_->set_learning_progress(d, t); },
@@ -339,31 +358,38 @@ void App::learn_thread() {
   post_state(state_snapshot());
 }
 
+// 应用学习产生的参数建议
 void App::apply_recommendation(double conf, int nb) {
   apply_config_patch({{"yolo_conf", conf}, {"min_neighbors", nb}});
 }
 
+// 为指定留样帧写入复核标签
 void App::label_sample(const std::string& raw, const std::string& label) {
   set_review_label(cfg_.sample_dir, raw, label);
   post_state(state_snapshot());
 }
 
+// 清空留样目录并重置采集计数
 void App::clear_samples() {
   int removed = pl::clear_samples(cfg_.sample_dir, collector_.get());
   log_info("已清除留样：" + std::to_string(removed) + " 个文件");
   post_state(state_snapshot());
 }
 
+// 刷新 samples
 void App::refresh_samples() { post_state(state_snapshot()); }
 
+// 重启当前应用程序
 void App::restart() {
   std::wstring exe = to_wide(join_path(app_dir(), "PresenceLock.exe"));
   ShellExecuteW(nullptr, L"open", exe.c_str(), L"", nullptr, SW_SHOWNORMAL);
   quit();
 }
 
+// 清理摄像头与托盘图标后退出进程
 void App::quit() { stop_ = true; PostQuitMessage(0); }
 
+// 监控主循环：读帧、推理、游戏模式判定、倒计时与自动锁屏
 void App::monitor_loop() {
   if (startup_delay_) {
     int delay = cfg_.startup_delay();
@@ -394,7 +420,7 @@ void App::monitor_loop() {
     bool inspect = inspect_.load();
     bool debug = debug_.load();
     // 锁屏判定：WTS 会话通知优先，输入桌面检测兜底；连续 3 次一致才切换，避免抖动反复开关摄像头
-    bool ws_locked = wts_session_locked() || is_workstation_locked();
+    bool ws_locked = wts_session_locked() || is_workstation_locked();  // 同时检查 WTS 会话与桌面状态，避免只凭单一信号误判锁屏
     if (ws_locked == lock_candidate) ++lock_streak;
     else { lock_candidate = ws_locked; lock_streak = 1; }
     if (lock_streak >= 3 && locked_state != lock_candidate) {
@@ -425,7 +451,7 @@ void App::monitor_loop() {
       std::wstring wp, we;
       if (foreground_process(wp, we)) {
         std::string p = to_utf8(wp), e = to_utf8(we);
-        RuleMatch rm = evaluate_process_rules(p, e, proc_rules);
+        RuleMatch rm = evaluate_process_rules(p, e, proc_rules);  // 用户维护的程序清单优先于内置游戏识别
         if (rm.action == "keep") {
           want_cam = false;
           want_timer = false;
@@ -499,7 +525,7 @@ void App::monitor_loop() {
       post_state(state_snapshot());
     }
     // 只要当前判定为锁定（含去抖确认期），立刻停止读帧/检测，不重新打开摄像头
-    if (!enabled || locked_state || ws_locked) {
+    if (!enabled || locked_state || ws_locked) {  // 停用或锁屏时跳过读帧与推理，直接释放摄像头
       if (!enabled || ws_locked) {
         release_cameras();
         if (dimmer_) dimmer_->restore();
@@ -672,7 +698,7 @@ void App::monitor_loop() {
         post_state(state_snapshot());
       }
     }
-    if (!inspect && remaining <= 0) {
+    if (!inspect && remaining <= 0) {  // 观察模式只监测不锁屏；倒计时归零才真正锁定工作站
       release_cameras();
       if (dimmer_) dimmer_->restore();
       dim_warned = false;
@@ -686,16 +712,19 @@ void App::monitor_loop() {
   }
 }
 
+// 返回当前自动更新状态对象
 json App::update_status() const {
   std::lock_guard<std::mutex> lk(update_mu_);
   return update_info_;
 }
 
+// 触发后台自动更新检查线程
 void App::check_update(bool manual) {
   if (update_busy_.exchange(true)) return;
   std::thread(&App::update_thread, this, manual).detach();
 }
 
+// 后台线程：检查 GitHub Releases、下载校验并准备静默安装
 void App::update_thread(bool manual) {
   struct BusyGuard {
     std::atomic<bool>& b;
@@ -767,6 +796,7 @@ void App::update_thread(bool manual) {
   }
 }
 
+// 校验通过后启动静默安装器并退出主程序
 bool App::apply_update() {
   std::string setup, tag, models;
   {

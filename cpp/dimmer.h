@@ -6,18 +6,23 @@
 
 namespace pl {
 
+// ScreenDimmer：屏幕亮度提醒器：锁屏前渐暗并在需要时恢复
 class ScreenDimmer {
  public:
   explicit ScreenDimmer(double seconds = 3.0, double ratio = 0.05);
   ~ScreenDimmer();
+  // 降低屏幕亮度作为锁屏前提醒
   bool dim();
+  // 恢复调光前的原始屏幕亮度
   bool restore();
   bool dimmed() const { return dimmed_; }
   std::string method() const { return method_; }
   double seconds = 3.0;
 
  private:
+  // 通过显示器 DDC/CI 调节亮度
   bool dim_ddc();
+  // 通过 Gamma 表调节屏幕亮度（DDC 不可用时的回退）
   bool dim_gamma();
   double ratio_ = 0.05;
   bool dimmed_ = false;
