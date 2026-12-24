@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# 文件：setup_app.py — 免提权安装器主脚本：解压程序包、按需下载模型、保留配置、静默安装与自动更新重启
 """
 PresenceLock 免提权 Windows 安装器（单文件 exe）
 
@@ -28,7 +29,7 @@ from winreg import (
 )
 
 APP_NAME = "PresenceLock"
-APP_VERSION = "2.1.4"
+APP_VERSION = "2.1.5"
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\PresenceLock"
 DEFAULT_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")),
                            "Programs", "PresenceLock")

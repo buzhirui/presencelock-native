@@ -1,3 +1,6 @@
+// PresenceLock 2.1.5 · Native — 综合存在检测器 PersonDetector 与判定结果结构声明
+// 文件：detector.h（由 build_native.py / MSVC x64 编译）
+
 #pragma once
 #include "common.h"
 #include "config.h"

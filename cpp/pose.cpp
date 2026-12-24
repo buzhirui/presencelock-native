@@ -1,3 +1,6 @@
+// PresenceLock 2.1.5 · Native — 姿态骨架运行时实现：ONNX Runtime 推理与人体关键点后处理
+// 文件：pose.cpp（由 build_native.py / MSVC x64 编译）
+
 #include "pose.h"
 #include "../_deps/ort/include/onnxruntime_c_api.h"
 

@@ -23,13 +23,15 @@ Windows 摄像头存在检测自动锁屏工具：通过摄像头持续判断电
 ## 目录结构
 
 ```text
-cpp/               原生 C++ 主程序（检测、推理、配置、托盘、WebView2 桥接）
-electron/          WebView2 界面资源与安装向导前端
-_proto/            产品交互原型
+cpp/               原生 C++ 主程序（检测、推理、配置、托盘、WebView2 桥接、自动更新）
+electron/          WebView2 界面资源（index.html / style.css / renderer.js）
+_proto/            产品设计阶段交互原型（静态演示，不被程序加载）
 build_native.py    一键编译主程序并生成 dist/PresenceLock.zip 与 Setup.exe
-setup_app.py       安装/卸载程序（含模型按需下载、配置保留）
-native_wizard.py   原生 Tkinter 安装向导
-*.py               旧版 Python/Electron 后端与工具（保留供参考）
+setup_app.py       免提权安装/卸载程序（含模型按需下载、配置保留）
+native_wizard.py   Win32 原生安装向导（ctypes Common Controls）
+gpu_select.py      物理显卡枚举与每应用 GPU 偏好设置
+PresenceLock_Setup.spec  PyInstaller 单文件安装包打包配置
+.github/workflows/ GitHub Actions 自动编译与发布流水线
 ```
 
 ## 构建
@@ -66,6 +68,7 @@ PresenceLock_Setup.exe --install-dir "D:\App" --no-gui  # 静默覆盖安装
 
 ## 版本
 
+- `2.1.5 · Native`：清理废弃旧版文件，补齐源码文件头注释
 - `2.1.4 · Native`：修正产品定位与界面措辞，明确「无人自动锁屏」语义
 - `2.1.3 · Native`：加入 GitHub Releases 自动检测更新与自动安装
 - `2.1.2 · Native`：托盘移除添加/移除程序，程序清单统一在主界面维护

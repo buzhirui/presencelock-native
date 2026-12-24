@@ -1,3 +1,6 @@
+// PresenceLock 2.1.5 · Native — 人脸检测运行时 FaceRuntime 与 FaceBox 声明（YuNet / SCRFD）
+// 文件：face.h（由 build_native.py / MSVC x64 编译）
+
 #pragma once
 #include "common.h"
 #include "config.h"

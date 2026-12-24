@@ -1,3 +1,6 @@
+// PresenceLock 2.1.5 · Native — 红外/Hello 摄像头枚举实现：通过 WinRT MediaCapture 在 MTA 线程查询设备分组
+// 文件：ir.cpp（由 build_native.py / MSVC x64 编译）
+
 #include "ir.h"
 #include <future>
 #include <condition_variable>

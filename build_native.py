@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# 文件：build_native.py — 原生构建脚本：编译 cpp/ 并生成 dist/PresenceLock.zip 与 PyInstaller 安装包
 """一键构建 PresenceLock 原生 C++ 主程序与免提权安装器。
 
 自动探测本机 MSVC (x64)、Windows 10 SDK 与带 tkinter/PyInstaller 的 Python；

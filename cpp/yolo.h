@@ -1,3 +1,6 @@
+// PresenceLock 2.1.5 · Native — YOLO 人体检测运行时 YoloRuntime 与 YoloCandidate 声明
+// 文件：yolo.h（由 build_native.py / MSVC x64 编译）
+
 #pragma once
 #include "common.h"
 #include "config.h"

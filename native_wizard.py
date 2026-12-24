@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# 文件：native_wizard.py — Win32 原生安装向导（纯 ctypes Common Controls）：安装位置、模型档位与显卡选择
 """Windows 原生安装向导（Win32 Common Controls，纯 ctypes，免提权）。
 
 替代 Electron 自绘向导：所有控件均为系统原生控件，自动跟随系统主题与字体，

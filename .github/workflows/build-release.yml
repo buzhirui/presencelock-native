@@ -1,3 +1,6 @@
+# PresenceLock 2.1.5 · Native — GitHub Actions 流水线：push 自动编译验证，推 v* 标签自动发布 Release 与校验和
+# 文件：build-release.yml
+
 name: Build and Release
 
 on:

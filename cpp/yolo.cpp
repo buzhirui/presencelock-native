@@ -1,3 +1,6 @@
+// PresenceLock 2.1.5 · Native — YOLO 人体检测运行时实现：动态加载 ORT C API，按 DirectML/CPU 推理 yolov8s/n
+// 文件：yolo.cpp（由 build_native.py / MSVC x64 编译）
+
 #include "yolo.h"
 
 // 动态加载 ORT C API，避免链接 onnxruntime.lib；DLL 与程序同目录即可

@@ -1,3 +1,6 @@
+// PresenceLock 2.1.5 · Native — 屏幕亮度提醒器实现：DDC/CI 与 Gamma 两种调光方式，支持恢复原亮度
+// 文件：dimmer.cpp（由 build_native.py / MSVC x64 编译）
+
 #include "dimmer.h"
 #include <d3d9types.h>
 #include <dxva2api.h>

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# 文件：gpu_select.py — 物理显卡枚举与 Windows 每应用 GPU 偏好读写（HKCU UserGpuPreferences）
 """多显卡检测与 Windows 每应用 GPU 偏好设置。
 
 仅在检测到 2 块及以上物理显卡时由界面展示选择项。通过系统标准的

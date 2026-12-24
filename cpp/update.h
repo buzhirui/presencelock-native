@@ -1,9 +1,12 @@
+// PresenceLock 2.1.5 · Native — GitHub Releases 自动更新接口与版本常量声明
+// 文件：update.h（由 build_native.py / MSVC x64 编译）
+
 #pragma once
 #include "common.h"
 
 namespace pl {
 
-constexpr const char* UPDATE_VERSION = "2.1.4";
+constexpr const char* UPDATE_VERSION = "2.1.5";
 constexpr const char* UPDATE_REPO = "buzhirui/presencelock-native";
 
 struct UpdateRelease {

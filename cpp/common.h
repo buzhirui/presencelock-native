@@ -1,3 +1,6 @@
+// PresenceLock 2.1.5 · Native — 公共头文件：Win32 包含、日志器 Logger、检测框 Box、路径与字符串工具
+// 文件：common.h（由 build_native.py / MSVC x64 编译）
+
 #pragma once
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
