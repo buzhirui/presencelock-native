@@ -185,7 +185,9 @@ const wchar_t* kBridgeScript = LR"JS(
     quit: function () { return call('quit'); },
     foregroundProcess: function () { return call('foregroundProcess'); },
     pickExe: function () { return call('pickExe'); },
-    recentProcesses: function () { return call('recentProcesses'); }
+    recentProcesses: function () { return call('recentProcesses'); },
+    checkUpdate: function () { return call('checkUpdate'); },
+    applyUpdate: function () { return call('applyUpdate'); }
   };
   function onHostMessage(raw) {
     var d = raw;
@@ -472,6 +474,7 @@ void Ui::apply_state(const MonitorState& s) {
                  {"ir_active", s.ir_active},
                  {"ir_hit", s.ir_hit},
                  {"sample_stats", s.sample_stats},
+                 {"update", s.update},
              }}});
   check_learn_result();
 }
@@ -660,6 +663,12 @@ void Ui::on_invoke(int id, const std::string& method, const json& arg) {
   } else if (method == "restart") {
     reply(id, {{"ok", true}});
     app_->restart();
+  } else if (method == "checkUpdate") {
+    reply(id, {{"ok", true}});
+    app_->check_update(true);
+  } else if (method == "applyUpdate") {
+    reply(id, {{"ok", true}});
+    app_->apply_update();
   } else if (method == "quit") {
     reply(id, {{"ok", true}});
     app_->quit();

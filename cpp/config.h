@@ -33,6 +33,10 @@ struct Config {
   bool autostart() const;
   bool autostart_delay() const;
   bool auto_learn() const;
+  bool auto_update() const;
+  int update_check_hours() const;
+  double update_last_check() const;
+  std::string update_proxy() const;
   double timeout() const;
   double interval() const;
   double yolo_conf() const;

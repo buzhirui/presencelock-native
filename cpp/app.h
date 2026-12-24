@@ -5,6 +5,7 @@
 #include "dimmer.h"
 #include "ir.h"
 #include "samples.h"
+#include "update.h"
 
 namespace pl {
 
@@ -46,6 +47,7 @@ struct MonitorState {
   std::string version;
   std::vector<std::string> installed_models;
   json learn_result = json::object();
+  json update = json::object();
 };
 
 class Ui;
@@ -72,6 +74,9 @@ class App {
   void restart();
   void quit();
   void update_camera_list();
+  void check_update(bool manual);
+  bool apply_update();
+  json update_status() const;
 
   MonitorState state_snapshot() const;
   std::string state_json() const;
@@ -84,6 +89,7 @@ class App {
   bool build_detector();
   void apply_config_patch(const json& patch);
   void learn_thread();
+  void update_thread(bool manual);
   void post_state(const MonitorState& s);
 
   Config cfg_;
@@ -110,7 +116,12 @@ class App {
   int samples_since_learn_ = 0;
   std::string last_error_;
   json learn_result_;
-  std::string app_version_ = "2.1.2 · Native";
+  std::string app_version_ = "2.1.3 · Native";
+  json update_info_ = {{"status", "idle"}, {"tag", ""}, {"message", ""}, {"ready", false}};
+  std::string update_setup_path_;
+  std::string update_tag_;
+  std::atomic<bool> update_busy_{false};
+  mutable std::mutex update_mu_;
   HWND hwnd_ = nullptr;
   friend class Ui;
 };

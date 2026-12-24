@@ -48,6 +48,10 @@ json default_config() {
       {"full_speed", false},
       {"game_mode", "auto"},
       {"process_rules", json::array()},
+      {"auto_update", true},
+      {"update_check_hours", 12},
+      {"update_last_check", 0.0},
+      {"update_proxy", ""},
   };
 }
 
@@ -197,6 +201,12 @@ std::string Config::game_mode() const {
 bool Config::autostart() const { return boolean(data, "autostart", false); }
 bool Config::autostart_delay() const { return boolean(data, "autostart_delay", false); }
 bool Config::auto_learn() const { return boolean(data, "auto_learn", false); }
+bool Config::auto_update() const { return boolean(data, "auto_update", true); }
+int Config::update_check_hours() const {
+  return std::max(1, std::min(72, integer(data, "update_check_hours", 12)));
+}
+double Config::update_last_check() const { return num(data, "update_last_check", 0.0); }
+std::string Config::update_proxy() const { return trim(text(data, "update_proxy", "")); }
 double Config::timeout() const { return std::max(1.0, num(data, "timeout", 30.0)); }
 double Config::interval() const {
   if (!data.contains("interval") || data["interval"].is_null()) return 1.0;

@@ -59,6 +59,12 @@ int App::run(bool tray_only, bool startup_delay) {
   post_state(state_snapshot());
   log_info("阶段：启动监控线程");
   std::thread monitor(&App::monitor_loop, this);
+  if (cfg_.auto_update()) {
+    std::thread([this] {
+      std::this_thread::sleep_for(std::chrono::seconds(6));
+      if (!stop_.load()) check_update(false);
+    }).detach();
+  }
   ui_->run_message_loop();
   stop_ = true;
   monitor.join();
@@ -161,6 +167,7 @@ MonitorState App::state_snapshot() const {
     s.log_path = cfg_.log_path;
     s.version = app_version_;
     s.learn_result = learn_result_;
+    s.update = update_status();
   }
   {
     std::lock_guard<std::mutex> lk(state_mu_);
@@ -674,6 +681,116 @@ void App::monitor_loop() {
       std::this_thread::sleep_for(std::chrono::milliseconds(debug ? 15 : 50));
     }
   }
+}
+
+json App::update_status() const {
+  std::lock_guard<std::mutex> lk(update_mu_);
+  return update_info_;
+}
+
+void App::check_update(bool manual) {
+  if (update_busy_.exchange(true)) return;
+  std::thread(&App::update_thread, this, manual).detach();
+}
+
+void App::update_thread(bool manual) {
+  struct BusyGuard {
+    std::atomic<bool>& b;
+    ~BusyGuard() { b = false; }
+  } guard{update_busy_};
+  auto set_status = [&](const std::string& st, const std::string& tag,
+                        const std::string& msg, bool ready) {
+    {
+      std::lock_guard<std::mutex> lk(update_mu_);
+      update_info_ = {{"status", st}, {"tag", tag}, {"message", msg}, {"ready", ready}};
+    }
+    post_state(state_snapshot());
+  };
+  std::string proxy;
+  int hours = 12;
+  double last = 0;
+  {
+    std::lock_guard<std::mutex> lk(cfg_mu_);
+    proxy = cfg_.update_proxy();
+    hours = cfg_.update_check_hours();
+    last = cfg_.update_last_check();
+  }
+  double now = (double)time(nullptr);
+  if (!manual && last > 0 && (now - last) < hours * 3600.0) {
+    set_status("idle", "", "", false);
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lk(cfg_mu_);
+    cfg_.data["update_last_check"] = now;
+    cfg_.save();
+  }
+  set_status("checking", "", "正在检查更新…", false);
+  std::string tag = latest_release_tag(proxy);
+  if (tag.empty()) {
+    set_status("idle", "", "暂无已发布版本", false);
+    return;
+  }
+  if (!update_is_newer(tag)) {
+    set_status("uptodate", tag, "已是最新版本", false);
+    return;
+  }
+  UpdateRelease rel;
+  if (!fetch_release_info(tag, rel, proxy)) {
+    set_status("error", tag, "无法获取更新包信息", false);
+    return;
+  }
+  set_status("downloading", tag, "正在下载 " + tag + "…", false);
+  std::error_code ec;
+  std::string dir = join_path(app_dir(), "updates");
+  fs::create_directories(fs::u8path(dir), ec);
+  std::string dest = join_path(dir, "PresenceLock_Setup_" + tag + ".exe");
+  if (!download_and_verify(rel.setup_url, dest, rel.sha256, proxy)) {
+    set_status("error", tag, "更新包下载或校验失败", false);
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lk(update_mu_);
+    update_setup_path_ = dest;
+    update_tag_ = tag;
+  }
+  set_status("ready", tag, "新版本 " + tag + " 已下载并校验通过", true);
+  log_info("发现新版本 " + tag + "，安装包已就绪：" + dest);
+  std::wstring msg = L"发现 PresenceLock 新版本 " + to_wide(tag) +
+      L"\n\n安装包已下载并通过 SHA-256 校验。\n是否立即安装并重启？";
+  if (MessageBoxW(nullptr, msg.c_str(), L"PresenceLock 更新",
+                  MB_YESNO | MB_ICONINFORMATION) == IDYES) {
+    apply_update();
+  }
+}
+
+bool App::apply_update() {
+  std::string setup, tag, models;
+  {
+    std::lock_guard<std::mutex> lk(update_mu_);
+    setup = update_setup_path_;
+    tag = update_tag_;
+  }
+  if (setup.empty() || !file_exists(setup)) {
+    log_warn("没有可安装的更新包");
+    return false;
+  }
+  {
+    std::lock_guard<std::mutex> lk(cfg_mu_);
+    auto ms = cfg_.installed_models();
+    for (size_t i = 0; i < ms.size(); ++i) {
+      if (i) models += ",";
+      models += ms[i];
+    }
+  }
+  if (!launch_installer(setup, app_dir(), models)) return false;
+  {
+    std::lock_guard<std::mutex> lk(update_mu_);
+    update_info_ = {{"status", "installing"}, {"tag", tag},
+                    {"message", "正在安装更新…"}, {"ready", false}};
+  }
+  PostQuitMessage(0);
+  return true;
 }
 
 }  // namespace pl

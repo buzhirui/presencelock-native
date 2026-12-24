@@ -19,12 +19,13 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 
-SRCS = ["config", "yolo", "face", "pose", "detector", "ir", "samples", "dimmer", "app", "ui", "main"]
+SRCS = ["config", "yolo", "face", "pose", "detector", "ir", "samples", "dimmer", "update", "app", "ui", "main"]
 LIBS = [
     "opencv_world4100.lib", "_deps/webview2/build/native/x64/WebView2Loader.dll.lib",
     "WindowsApp.lib", "kernel32.lib", "user32.lib",
     "gdi32.lib", "comctl32.lib", "comdlg32.lib", "shell32.lib", "ole32.lib",
     "oleaut32.lib", "advapi32.lib", "uuid.lib", "shlwapi.lib", "dxgi.lib", "d3d11.lib",
+    "winhttp.lib",
 ]
 
 DEFAULT_CFG = {
@@ -39,6 +40,8 @@ DEFAULT_CFG = {
     "use_ir": True, "auto_learn": False, "auto_learn_every": 10,
     "efficiency_mode": True, "gpu_pref": 1, "compute_device": "auto",
     "dim_seconds": 3.0, "full_speed": False, "installed_models": [], "model_paths": {},
+    "auto_update": True, "update_check_hours": 12, "update_last_check": 0,
+    "update_proxy": "",
 }
 
 

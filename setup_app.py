@@ -28,7 +28,7 @@ from winreg import (
 )
 
 APP_NAME = "PresenceLock"
-APP_VERSION = "2.1.2"
+APP_VERSION = "2.1.3"
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\PresenceLock"
 DEFAULT_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")),
                            "Programs", "PresenceLock")
@@ -745,6 +745,8 @@ def main() -> int:
     parser.add_argument("--no-shortcuts", action="store_true", help="不创建/删除快捷方式")
     parser.add_argument("--models", default=None,
                         help="静默安装时指定模型档位，逗号分隔：dgpu,igpu,cpu")
+    parser.add_argument("--restart-app", action="store_true",
+                        help="静默安装完成后重新启动 PresenceLock（供自动更新使用）")
     parser.add_argument("--cleanup-self", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--cleanup-dir", default=None, help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -796,6 +798,11 @@ def main() -> int:
     if args.no_gui:
         chosen = [k.strip() for k in args.models.split(",") if k.strip()] if args.models else None
         do_install(target, desktop=False, shortcuts=not args.no_shortcuts, models=chosen)
+        if args.restart_app:
+            import subprocess
+            exe = os.path.join(target, "PresenceLock.exe")
+            if os.path.isfile(exe):
+                subprocess.Popen([exe], cwd=target, close_fds=True)
         return 0
     _run_native_wizard(False, target)
     return 0

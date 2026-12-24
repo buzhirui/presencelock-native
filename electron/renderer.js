@@ -334,6 +334,7 @@ function syncControls() {
   setSwitch($('obs-switch'), inspect);
   setSwitch($('samples-switch'), cfg.samples);
   setSwitch($('debug-switch'), debugOn);
+  if ($('auto-update-switch')) setSwitch($('auto-update-switch'), cfg.auto_update !== false);
 
   $('s-timeout').value = cfg.timeout;
   $('v-timeout').textContent = `${Math.round(cfg.timeout)}s`;
@@ -382,9 +383,19 @@ function syncControls() {
   renderRules();
 }
 
+function renderUpdate(u) {
+  const el = $('update-status');
+  const btn = $('btn-apply-update');
+  if (!el || !u) return;
+  const status = u.status || 'idle';
+  el.textContent = u.message || (status === 'uptodate' ? '已是最新版本' : '暂未检查更新');
+  if (btn) btn.hidden = !u.ready;
+}
+
 function renderState(s) {
   state = s;
   if (!s) return;
+  renderUpdate(s.update);
   const timeout = Number(s.timeout || cfg.timeout || 30);
   const mode = $('mode-lbl');
   const main = $('main-status');
@@ -850,6 +861,25 @@ function bindEvents() {
   };
   $('btn-open-log').onclick = () => window.pl.openDir('log');
   $('btn-about-samples').onclick = () => window.pl.openDir('samples');
+  if ($('auto-update-switch')) {
+    $('auto-update-switch').onclick = () => {
+      const want = cfg.auto_update === false;
+      patchConfig({ auto_update: want });
+      setSwitch($('auto-update-switch'), want);
+    };
+  }
+  if ($('btn-check-update')) {
+    $('btn-check-update').onclick = () => {
+      $('update-status').textContent = '正在检查更新…';
+      window.pl.checkUpdate().catch(() => {});
+    };
+  }
+  if ($('btn-apply-update')) {
+    $('btn-apply-update').onclick = () => {
+      $('update-status').textContent = '正在安装更新…';
+      window.pl.applyUpdate().catch(() => {});
+    };
+  }
 }
 
 function applyTheme(dark) {

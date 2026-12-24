@@ -1,0 +1,289 @@
+#include "update.h"
+
+#include <wincrypt.h>
+#include <winhttp.h>
+
+#pragma comment(lib, "winhttp.lib")
+#pragma comment(lib, "advapi32.lib")
+
+namespace pl {
+namespace {
+
+constexpr const char* kCheckUrl =
+    "https://github.com/buzhirui/presencelock-native/releases/latest";
+constexpr const char* kApiBase =
+    "https://api.github.com/repos/buzhirui/presencelock-native/releases/tags/";
+
+struct HttpResult {
+  bool ok = false;
+  int status = 0;
+  std::string location;
+  std::string body;
+};
+
+bool parse_url(const std::string& url, std::wstring& host, INTERNET_PORT& port,
+               std::wstring& path, bool& https) {
+  URL_COMPONENTS uc{};
+  uc.dwStructSize = sizeof(uc);
+  wchar_t host_buf[256]{};
+  wchar_t path_buf[4096]{};
+  uc.lpszHostName = host_buf;
+  uc.dwHostNameLength = 256;
+  uc.lpszUrlPath = path_buf;
+  uc.dwUrlPathLength = 4096;
+  std::wstring w = to_wide(url);
+  if (!WinHttpCrackUrl(w.c_str(), (DWORD)w.size(), 0, &uc)) return false;
+  host = host_buf;
+  port = uc.nPort ? uc.nPort : (uc.nScheme == INTERNET_SCHEME_HTTPS ? 443 : 80);
+  path = path_buf;
+  if (uc.lpszExtraInfo && uc.dwExtraInfoLength) path += uc.lpszExtraInfo;
+  https = (uc.nScheme == INTERNET_SCHEME_HTTPS);
+  return !host.empty();
+}
+
+HttpResult http_get(const std::string& url, const std::string& proxy, int timeout_ms,
+                    std::function<bool(const char*, size_t)> on_chunk) {
+  HttpResult r;
+  std::wstring host, path;
+  INTERNET_PORT port = 443;
+  bool https = true;
+  if (!parse_url(url, host, port, path, https)) {
+    r.body = "URL 解析失败";
+    return r;
+  }
+  std::wstring wproxy = to_wide(trim(proxy));
+  HINTERNET sess = WinHttpOpen(
+      to_wide(std::string("PresenceLock-Updater/") + UPDATE_VERSION).c_str(),
+      wproxy.empty() ? WINHTTP_ACCESS_TYPE_DEFAULT_PROXY : WINHTTP_ACCESS_TYPE_NAMED_PROXY,
+      wproxy.empty() ? WINHTTP_NO_PROXY_NAME : wproxy.c_str(),
+      WINHTTP_NO_PROXY_BYPASS, 0);
+  if (!sess) { r.body = "WinHttpOpen 失败"; return r; }
+  HINTERNET conn = WinHttpConnect(sess, host.c_str(), port, 0);
+  if (!conn) { WinHttpCloseHandle(sess); r.body = "WinHttpConnect 失败"; return r; }
+  HINTERNET req = WinHttpOpenRequest(conn, L"GET", path.c_str(), nullptr,
+                                     WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                     https ? WINHTTP_FLAG_SECURE : 0);
+  if (!req) {
+    WinHttpCloseHandle(conn); WinHttpCloseHandle(sess);
+    r.body = "WinHttpOpenRequest 失败";
+    return r;
+  }
+  DWORD t = (DWORD)timeout_ms;
+  WinHttpSetOption(req, WINHTTP_OPTION_CONNECT_TIMEOUT, &t, sizeof(t));
+  WinHttpSetOption(req, WINHTTP_OPTION_SEND_TIMEOUT, &t, sizeof(t));
+  WinHttpSetOption(req, WINHTTP_OPTION_RECEIVE_TIMEOUT, &t, sizeof(t));
+  // WinHTTP 默认不自动跟随重定向，302 的 Location 头可直接读取最新 tag
+  if (!WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+                          WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+      !WinHttpReceiveResponse(req, nullptr)) {
+    r.body = "请求失败";
+    WinHttpCloseHandle(req); WinHttpCloseHandle(conn); WinHttpCloseHandle(sess);
+    return r;
+  }
+  DWORD status = 0, sz = sizeof(status);
+  WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                      WINHTTP_HEADER_NAME_BY_INDEX, &status, &sz, WINHTTP_NO_HEADER_INDEX);
+  r.status = (int)status;
+  DWORD lsz = 0;
+  if (WinHttpQueryHeaders(req, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX,
+                          nullptr, &lsz, WINHTTP_NO_HEADER_INDEX) && lsz > sizeof(wchar_t)) {
+    std::wstring loc(lsz / sizeof(wchar_t) + 1, L'\0');
+    if (WinHttpQueryHeaders(req, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX,
+                            &loc[0], &lsz, WINHTTP_NO_HEADER_INDEX)) {
+      r.location = to_utf8(std::wstring(loc.c_str()));
+    }
+  }
+  char buf[16384];
+  DWORD got = 0;
+  while (WinHttpReadData(req, buf, sizeof(buf), &got) && got > 0) {
+    if (on_chunk) {
+      if (!on_chunk(buf, got)) break;
+    } else {
+      r.body.append(buf, got);
+      if (r.body.size() > 8 * 1024 * 1024) break;
+    }
+  }
+  r.ok = (r.status >= 200 && r.status < 300);
+  WinHttpCloseHandle(req);
+  WinHttpCloseHandle(conn);
+  WinHttpCloseHandle(sess);
+  return r;
+}
+
+std::string tag_from_url(const std::string& u) {
+  const char* marker = "/releases/tag/";
+  auto pos = u.find(marker);
+  if (pos == std::string::npos) return {};
+  std::string s = u.substr(pos + strlen(marker));
+  auto end = s.find_first_of("?#/\"' ");
+  if (end != std::string::npos) s = s.substr(0, end);
+  return s;
+}
+
+std::vector<int> parse_version(const std::string& v) {
+  std::string s = trim(v);
+  if (!s.empty() && (s[0] == 'v' || s[0] == 'V')) s.erase(s.begin());
+  auto cut = s.find_first_of("-+ ");
+  if (cut != std::string::npos) s = s.substr(0, cut);
+  std::vector<int> out;
+  std::stringstream ss(s);
+  std::string part;
+  while (std::getline(ss, part, '.')) {
+    try { out.push_back(std::stoi(part)); } catch (...) { out.push_back(0); }
+  }
+  while (out.size() < 3) out.push_back(0);
+  return out;
+}
+
+struct Sha256 {
+  HCRYPTPROV prov = 0;
+  HCRYPTHASH hash = 0;
+  bool ok = false;
+  Sha256() {
+    ok = CryptAcquireContextW(&prov, nullptr, nullptr, PROV_RSA_AES, CRYPT_VERIFYCONTEXT) &&
+         CryptCreateHash(prov, CALG_SHA_256, 0, 0, &hash);
+  }
+  ~Sha256() {
+    if (hash) CryptDestroyHash(hash);
+    if (prov) CryptReleaseContext(prov, 0);
+  }
+  void update(const char* data, size_t len) {
+    if (ok && len) CryptHashData(hash, (const BYTE*)data, (DWORD)len, 0);
+  }
+  std::string hex() {
+    if (!ok) return {};
+    DWORD len = 0;
+    if (!CryptGetHashParam(hash, HP_HASHVAL, nullptr, &len, 0)) return {};
+    std::vector<BYTE> b(len);
+    if (!CryptGetHashParam(hash, HP_HASHVAL, b.data(), &len, 0)) return {};
+    static const char* digits = "0123456789abcdef";
+    std::string out;
+    out.reserve(len * 2);
+    for (BYTE x : b) { out.push_back(digits[x >> 4]); out.push_back(digits[x & 15]); }
+    return out;
+  }
+};
+
+std::string sha256_from_checksums(const std::string& text, const std::string& filename) {
+  std::stringstream ss(text);
+  std::string line;
+  while (std::getline(ss, line)) {
+    std::string l = trim(line);
+    if (l.find(filename) == std::string::npos) continue;
+    auto pos = l.find_first_of(" \t");
+    if (pos == std::string::npos) continue;
+    std::string h = to_lower(trim(l.substr(0, pos)));
+    if (h.size() == 64) return h;
+  }
+  return {};
+}
+
+}  // namespace
+
+std::string latest_release_tag(const std::string& proxy) {
+  auto r = http_get(kCheckUrl, proxy, 12000, nullptr);
+  std::string tag = tag_from_url(r.location);
+  if (tag.empty()) tag = tag_from_url(r.body);
+  log_info("检查 GitHub 更新：status=" + std::to_string(r.status) +
+           " tag=" + (tag.empty() ? "(无)" : tag));
+  return tag;
+}
+
+bool update_is_newer(const std::string& tag, const std::string& current) {
+  auto a = parse_version(tag), b = parse_version(current);
+  if (a.empty() || b.empty() || tag.empty()) return false;
+  return a > b;
+}
+
+bool fetch_release_info(const std::string& tag, UpdateRelease& out,
+                        const std::string& proxy) {
+  if (tag.empty()) return false;
+  auto r = http_get(std::string(kApiBase) + tag, proxy, 15000, nullptr);
+  if (!r.ok || r.body.empty() || r.body[0] != '{') {
+    log_warn("获取 Release 信息失败：status=" + std::to_string(r.status));
+    return false;
+  }
+  json j = json::parse(r.body, nullptr, false);
+  if (j.is_discarded() || !j.is_object() || !j.contains("assets")) return false;
+  out.tag = j.value("tag_name", tag);
+  out.name = j.value("name", tag);
+  out.notes = j.value("body", "");
+  std::string sums_url;
+  for (const auto& a : j["assets"]) {
+    std::string name = a.value("name", "");
+    std::string url = a.value("browser_download_url", "");
+    if (name == "PresenceLock_Setup.exe") {
+      out.setup_url = url;
+      std::string digest = a.value("digest", "");
+      if (digest.rfind("sha256:", 0) == 0) out.sha256 = to_lower(digest.substr(7));
+    } else if (name == "SHA256SUMS.txt") {
+      sums_url = url;
+    }
+  }
+  if (out.setup_url.empty()) {
+    log_warn("Release " + tag + " 中没有 PresenceLock_Setup.exe");
+    return false;
+  }
+  if (out.sha256.empty() && !sums_url.empty()) {
+    auto s = http_get(sums_url, proxy, 12000, nullptr);
+    if (s.ok) out.sha256 = sha256_from_checksums(s.body, "PresenceLock_Setup.exe");
+  }
+  if (out.sha256.size() != 64) {
+    log_warn("Release " + tag + " 缺少有效 SHA-256 校验值，拒绝更新");
+    return false;
+  }
+  return true;
+}
+
+bool download_and_verify(const std::string& url, const std::string& dest,
+                         const std::string& expected_sha256, const std::string& proxy) {
+  std::error_code ec;
+  fs::create_directories(fs::u8path(dirname_of(dest)), ec);
+  Sha256 sha;
+  if (!sha.ok) { log_warn("SHA-256 初始化失败"); return false; }
+  {
+    std::ofstream f(fs::u8path(dest), std::ios::binary | std::ios::trunc);
+    if (!f) { log_warn("无法写入更新包：" + dest); return false; }
+    auto r = http_get(url, proxy, 120000, [&](const char* data, size_t len) {
+      sha.update(data, len);
+      f.write(data, (std::streamsize)len);
+      return (bool)f;
+    });
+    if (!r.ok || !f) {
+      f.close();
+      fs::remove(fs::u8path(dest), ec);
+      log_warn("下载安装包失败：status=" + std::to_string(r.status));
+      return false;
+    }
+  }
+  std::string got = sha.hex();
+  if (to_lower(trim(expected_sha256)) != got) {
+    fs::remove(fs::u8path(dest), ec);
+    log_warn("安装包 SHA-256 校验失败，已删除临时文件");
+    return false;
+  }
+  return true;
+}
+
+bool launch_installer(const std::string& setup_path, const std::string& install_dir,
+                      const std::string& models) {
+  std::wstring cmd = L"\"" + to_wide(setup_path) + L"\" --no-gui --install-dir \"" +
+                     to_wide(install_dir) + L"\"";
+  if (!models.empty()) cmd += L" --models " + to_wide(models);
+  cmd += L" --restart-app";
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  PROCESS_INFORMATION pi{};
+  BOOL ok = CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, FALSE,
+                           CREATE_NEW_PROCESS_GROUP, nullptr, nullptr, &si, &pi);
+  if (!ok) {
+    log_warn("启动静默安装器失败 err=" + std::to_string(GetLastError()));
+    return false;
+  }
+  CloseHandle(pi.hThread);
+  CloseHandle(pi.hProcess);
+  log_info("已启动静默安装器，等待覆盖安装并重启");
+  return true;
+}
+
+}  // namespace pl
