@@ -66,6 +66,7 @@ PresenceLock_Setup.exe --install-dir "D:\App" --no-gui  # 静默覆盖安装
 
 ## 版本
 
+- `2.1.4 · Native`：修正产品定位与界面措辞，明确「无人自动锁屏」语义
 - `2.1.3 · Native`：加入 GitHub Releases 自动检测更新与自动安装
 - `2.1.2 · Native`：托盘移除添加/移除程序，程序清单统一在主界面维护
 - `2.1.1 · Native`：修复 WebView2 前端脚本加载回归

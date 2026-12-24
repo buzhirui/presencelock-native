@@ -3,7 +3,7 @@
 
 namespace pl {
 
-constexpr const char* UPDATE_VERSION = "2.1.3";
+constexpr const char* UPDATE_VERSION = "2.1.4";
 constexpr const char* UPDATE_REPO = "buzhirui/presencelock-native";
 
 struct UpdateRelease {

@@ -116,7 +116,7 @@ class App {
   int samples_since_learn_ = 0;
   std::string last_error_;
   json learn_result_;
-  std::string app_version_ = "2.1.3 · Native";
+  std::string app_version_ = "2.1.4 · Native";
   json update_info_ = {{"status", "idle"}, {"tag", ""}, {"message", ""}, {"ready", false}};
   std::string update_setup_path_;
   std::string update_tag_;

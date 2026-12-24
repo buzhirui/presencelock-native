@@ -7,7 +7,7 @@
   - 双重判定：YOLOv8n 深度学习人体检测 + 任一启用的 Haar/HOG 传统检测器
     两边都各自检出人（不要求框重叠）才算有人；默认启用三个 Haar（正脸/侧脸/上半身）
     作辅助组，HOG 可按 4 或 --hog 加入；YOLO 是必要门槛，辅助组多开只会提高召回
-  - 若两组中有一组被全部关闭，则降级为单组判定并在面板提示，避免误锁屏
+  - 若两组中有一组被全部关闭，则降级为单组判定并在面板提示，避免误判
   - 确认有人 -> 刷新"最后有人"时间，不锁屏
   - 持续无人超过 --timeout 秒 -> 调用 Windows LockWorkStation 锁屏
   - 采样间隔：调试模式 --inspect 默认全速；实际使用默认每 1 秒检测一次，
@@ -924,7 +924,7 @@ class PersonDetector:
 
     def judge(self, counts: dict, ir_enabled: bool = False):
         """双模型交叉验证：YOLO 与任一启用的 Haar/HOG/IR 同时检出才算有人。
-        不要求检出框重叠；若其中一组被全部关闭，降级为单组判定以免误锁屏。
+        不要求检出框重叠；若其中一组被全部关闭，降级为单组判定以免误判。
         返回 (person, dual_ready, summary)。
         """
         enabled = {d["key"] for d in self.detectors if d["enabled"]}

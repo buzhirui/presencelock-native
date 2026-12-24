@@ -28,7 +28,7 @@ from winreg import (
 )
 
 APP_NAME = "PresenceLock"
-APP_VERSION = "2.1.3"
+APP_VERSION = "2.1.4"
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\PresenceLock"
 DEFAULT_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")),
                            "Programs", "PresenceLock")
@@ -73,7 +73,7 @@ MODEL_CATALOG = {
         "file": "yolov8n-pose.onnx",
         "url": "https://modelscope.cn/models/Xenova/yolov8n-pose/resolve/master/onnx/model.onnx",
         "size": 13484153,
-        "desc": "用人体骨架关键点确认存在，改善背身 / 半遮挡误锁屏",
+        "desc": "用人体骨架关键点确认存在，减少背身 / 半遮挡时的误判",
         "tier": "addon",
     },
     "ir": {

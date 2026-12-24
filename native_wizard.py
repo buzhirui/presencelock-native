@@ -506,7 +506,7 @@ class NativeWizard:
                     "未安装的组件不会出现在主界面的检测组合中。",
                     20, 82, 500, 40, ID_MODEL_DESC, f_normal)
         self._group("一键推荐方案", 20, 126, 500, 100, f_normal, ID_MODEL_GROUP)
-        self._radio("均衡 · 防误锁屏（推荐）", 36, 150, 460, 22,
+        self._radio("均衡 · 少误判（推荐）", 36, 150, 460, 22,
                     ID_PRESET_BALANCED, f_normal)
         _set_checked(self.controls[ID_PRESET_BALANCED], True)
         self._label("YOLOv8 + YuNet 双通道 AND，误报低、CPU 占用最低",
@@ -683,7 +683,7 @@ class NativeWizard:
             parts.append(f"独显：{gpus['discrete']['name']}")
         if gpus.get("integrated"):
             parts.append(f"集显：{gpus['integrated']['name']}")
-        preset_txt = {"balanced": "均衡（防误锁屏）",
+        preset_txt = {"balanced": "均衡（少误判）",
                       "high_recall": "高召回（抗背身/侧脸）",
                       "custom": "自定义组合"}[preset]
         note = (("；".join(parts) if parts else "未检测到独立 / 集成显卡") +

@@ -13,7 +13,7 @@ let debounceTimer = {};
 let gpus = [];
 
 const PRESETS = [
-  { id: 'balanced', label: '均衡 · 防误锁屏', short: '均衡',
+  { id: 'balanced', label: '均衡 · 少误判', short: '均衡',
     hint: 'YOLO + YuNet 双通道 AND · 误报低、CPU 占用最低',
     needs: [], face_model: 'yunet', pose: false },
   { id: 'face_enhanced', label: '人脸增强 · SCRFD', short: '人脸增强',
