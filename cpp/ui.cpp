@@ -182,6 +182,7 @@ const wchar_t* kBridgeScript = LR"JS(
     info: function () { return call('info'); },
     setAutostart: function (v) { return call('setAutostart', v); },
     openDir: function (t) { return call('openDir', t); },
+    openUrl: function (u) { return call('openUrl', u); },
     confirm: function (o) { return call('confirm', o); },
     restartDialog: function (o) { return call('restartDialog', o); },
     restart: function () { return call('restart'); },
@@ -644,6 +645,16 @@ void Ui::on_invoke(int id, const std::string& method, const json& arg) {
   } else if (method == "openDir") {
     app_->open_dir(arg.is_string() ? arg.get<std::string>() : "samples");
     reply(id, {{"ok", true}});
+  } else if (method == "openUrl") {
+    // 仅允许打开 http/https 链接，避免被前端误用启动本地命令
+    std::string url = arg.is_string() ? arg.get<std::string>() : arg.value("url", "");
+    bool ok = false;
+    if (url.rfind("https://", 0) == 0 || url.rfind("http://", 0) == 0) {
+      HINSTANCE r = ShellExecuteW(hwnd_, L"open", to_wide(url).c_str(),
+                                  nullptr, nullptr, SW_SHOWNORMAL);
+      ok = reinterpret_cast<INT_PTR>(r) > 32;
+    }
+    reply(id, {{"ok", ok}});
   } else if (method == "foregroundProcess") {
     std::string exe, path;
     bool ok = recent_foreign_process(last_fg_exe_, last_fg_path_, exe, path);

@@ -6,7 +6,7 @@
 
 namespace pl {
 
-constexpr const char* UPDATE_VERSION = "2.1.6";
+constexpr const char* UPDATE_VERSION = "2.1.7";
 constexpr const char* UPDATE_REPO = "buzhirui/presencelock-native";
 
 // UpdateRelease：GitHub Release 更新信息（版本 tag、安装包与校验和链接）

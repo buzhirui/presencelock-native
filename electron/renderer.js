@@ -895,6 +895,7 @@ function bindEvents() {
   };
   $('btn-open-log').onclick = () => window.pl.openDir('log');
   $('btn-about-samples').onclick = () => window.pl.openDir('samples');
+  $('btn-github').onclick = () => window.pl.openUrl('https://github.com/buzhirui/presencelock-native');
   if ($('auto-update-switch')) {
     $('auto-update-switch').onclick = () => {
       const want = cfg.auto_update === false;
