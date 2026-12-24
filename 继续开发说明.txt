@@ -1,0 +1,41 @@
+PresenceLock 完整项目包（2026-12-22）
+====================================
+
+当前架构：Win32 原生自绘 UI + C++ 后端（单进程，无 Electron/Python 运行时依赖）。
+Electron/Python 源码保留作为历史实现与视觉参照；主程序与安装向导已全部原生化。
+
+目录说明
+--------
+cpp/                     C++ 主程序与后端全部源码（19 个文件）
+_deps/                   C++ 编译所需头文件、OpenCV/ONNX Runtime/DirectML DLL、导入库、Haar XML
+models/                  YOLOv8n ONNX 模型
+build_native.py          一键构建：MSVC 编译链接 -> dist/PresenceLock.zip -> PyInstaller 安装包
+native_wizard.py         Win32 原生安装向导界面
+setup_app.py             安装/覆盖安装/卸载/模型下载/清理旧版残留
+PresenceLock_Setup.spec  安装包 PyInstaller 配置
+dist/PresenceLock_Setup.exe  已构建安装包（47.2MB，免提权、覆盖安装保留配置）
+dist/PresenceLock.zip        已构建程序 payload（38.4MB）
+installed_config_reference.json  当前机器已安装版的有效配置参考
+config.json             早期 Python 版配置（仅供参照，原生版使用 resources/backend/config.json）
+electron/                原 Electron 版前端源码（不含 node_modules，视觉规范来源）
+*.py / *.bat / *.spec    历史 Python 版实现与工具脚本
+tools/ searched-images/  界面与测试截图
+.workbuddy/memory/       完整开发记录（2026-12-22.md，含全部决策、踩坑与验证结论，建议新会话先读）
+
+在另一台电脑继续开发
+---------------------
+1. 解压本包到任意工作目录，用 WorkBuddy 打开该目录。
+2. 先读 .workbuddy/memory/2026-12-22.md 恢复上下文。
+3. 重新编译需 Windows + MSVC（C++17、x64）+ Windows 10 SDK；
+   按新机器实际路径修改 build_native.py 顶部的 MSVC / SDK / CL / LINK / PY 常量。
+4. 编译命令：C://Python313//python.exe build_native.py
+   （打安装包必须用带 tkinter 的 Python 3.13，WorkBuddy 内置 Python 无 tkinter）
+   在 Git Bash 中运行时加 MSYS_NO_PATHCONV=1 避免 /nologo 被转路径。
+5. 配置与留样路径：程序读取安装目录下的 resources/backend/config.json；
+   自启键 HKCU\Software\Microsoft\Windows\CurrentVersion\Run\com.presencelock.app；
+   样本目录自动避开 U 盘/移动磁盘，优先 E:/presence_lock_samples，否则回退用户目录。
+
+已验证状态
+----------
+#3 Integrated Camera + Windows Hello IR + ONNX Runtime DirectML(igpu) 正常；
+原生界面已按 Electron 原版 1:1 复刻，深浅色跟随系统，覆盖安装保留配置与留样。

@@ -1,0 +1,105 @@
+#include "dimmer.h"
+#include <d3d9types.h>
+#include <dxva2api.h>
+#include <physicalmonitorenumerationapi.h>
+#include <highlevelmonitorconfigurationapi.h>
+#pragma comment(lib, "dxva2.lib")
+#pragma comment(lib, "gdi32.lib")
+
+namespace pl {
+
+ScreenDimmer::ScreenDimmer(double seconds, double ratio)
+    : seconds(seconds), ratio_(ratio) {}
+ScreenDimmer::~ScreenDimmer() { restore(); }
+
+namespace {
+std::vector<HMONITOR> g_monitors;
+BOOL CALLBACK collect_monitors(HMONITOR h, HDC, LPRECT, LPARAM) {
+  g_monitors.push_back(h);
+  return TRUE;
+}
+}  // namespace
+
+bool ScreenDimmer::dim_ddc() {
+  bool changed = false;
+  g_monitors.clear();
+  EnumDisplayMonitors(nullptr, nullptr, collect_monitors, 0);
+  for (HMONITOR hmon : g_monitors) {
+    DWORD count = 0;
+    if (!GetNumberOfPhysicalMonitorsFromHMONITOR(hmon, &count) || !count) continue;
+    std::vector<PHYSICAL_MONITOR> arr(count);
+    if (!GetPhysicalMonitorsFromHMONITOR(hmon, count, arr.data())) continue;
+    for (auto& pm : arr) {
+      DWORD mn = 0, cur = 0, mx = 0;
+      if (GetMonitorBrightness(pm.hPhysicalMonitor, &mn, &cur, &mx) && mx > mn && cur > mn) {
+        DWORD target = mn + std::max<DWORD>(1u, (DWORD)std::lround((cur - mn) * ratio_));
+        target = std::min(target, mx);
+        if (target < cur && SetMonitorBrightness(pm.hPhysicalMonitor, target)) {
+          ddc_entries_.emplace_back(pm.hPhysicalMonitor, cur, mn, mx);
+          changed = true;
+          continue;
+        }
+      }
+      DestroyPhysicalMonitor(pm.hPhysicalMonitor);
+    }
+  }
+  return changed;
+}
+
+bool ScreenDimmer::dim_gamma() {
+  static const double factors[] = {0.5, 0.55, 0.6, 0.7, 0.8};
+  bool changed = false;
+  for (int i = 0; i < 16; ++i) {
+    DISPLAY_DEVICEW dev{};
+    dev.cb = sizeof(dev);
+    if (!EnumDisplayDevicesW(nullptr, i, &dev, 0)) break;
+    HDC dc = CreateDCW(nullptr, dev.DeviceName, nullptr, nullptr);
+    if (!dc) continue;
+    std::array<WORD, 768> orig{};
+    if (!GetDeviceGammaRamp(dc, orig.data())) {
+      for (int ch = 0; ch < 3; ++ch)
+        for (int k = 0; k < 256; ++k) orig[ch * 256 + k] = (WORD)(k * 257);
+    }
+    bool applied = false;
+    for (double f : factors) {
+      std::array<WORD, 768> target{};
+      for (size_t k = 0; k < 768; ++k)
+        target[k] = (WORD)std::min(65535, (int)std::lround(orig[k] * f));
+      if (SetDeviceGammaRamp(dc, target.data())) {
+        gamma_entries_.emplace_back(dc, orig);
+        changed = true;
+        applied = true;
+        break;
+      }
+    }
+    if (!applied) DeleteDC(dc);
+  }
+  return changed;
+}
+
+bool ScreenDimmer::dim() {
+  if (dimmed_) return true;
+  if (dim_ddc()) { method_ = "ddc"; dimmed_ = true; return true; }
+  if (dim_gamma()) { method_ = "gamma"; dimmed_ = true; return true; }
+  method_.clear();
+  return false;
+}
+
+bool ScreenDimmer::restore() {
+  if (!dimmed_) return false;
+  for (auto& [h, orig, _mn, _mx] : ddc_entries_) {
+    SetMonitorBrightness(h, orig);
+    DestroyPhysicalMonitor(h);
+  }
+  ddc_entries_.clear();
+  for (auto& [dc, orig] : gamma_entries_) {
+    SetDeviceGammaRamp(dc, orig.data());
+    DeleteDC(dc);
+  }
+  gamma_entries_.clear();
+  method_.clear();
+  dimmed_ = false;
+  return true;
+}
+
+}  // namespace pl

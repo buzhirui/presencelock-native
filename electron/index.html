@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <title>PresenceLock</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<div id="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-name">PresenceLock</div>
+      <div class="master-row">
+        <span class="master-label">启用 PresenceLock</span>
+        <button class="switch" id="master-switch" type="button" aria-label="存在检测总开关"><span class="knob"></span></button>
+      </div>
+    </div>
+    <nav class="nav">
+      <button class="nav-item active" data-page="console" type="button">控制台</button>
+      <button class="nav-item" data-page="game" type="button">游戏模式</button>
+      <button class="nav-item" data-page="samples" type="button">样本学习</button>
+    </nav>
+    <div class="sidebar-foot">
+      <button class="nav-item" data-page="about" type="button">关于</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="banner" id="banner" hidden></div>
+
+    <section class="page" id="page-console">
+      <!-- 固定区：监视框 -->
+      <div class="fixed-top">
+        <div class="card monitor-card">
+          <div class="card-head">
+            <div class="card-title">监视</div>
+            <div class="head-right">
+              <span class="head-label">实时调试</span>
+              <button class="switch" id="debug-switch" type="button" aria-label="实时调试开关"><span class="knob"></span></button>
+            </div>
+          </div>
+          <div class="divider"></div>
+          <div class="mon-wrap">
+            <div class="mon" style="width:400px">
+              <div class="status-row">
+                <span class="mode" id="mode-lbl">监控中</span>
+                <span class="status-main" id="main-status">正在连接摄像头…</span>
+                <span class="timing" id="timing-lbl">1s 采样 · 无标注</span>
+              </div>
+              <div class="bar"><div class="bar-fill" id="bar-fill"></div></div>
+              <div class="frame" id="frame-box">
+                <img id="frame-img" alt="监视画面" hidden />
+                <div class="frame-placeholder" id="frame-placeholder">正在连接摄像头…</div>
+              </div>
+              <div class="foot-summary" id="foot-summary">
+                <span id="foot-cam">摄像头 #3 · 1s 采样</span>
+                <span id="foot-count">0s / 30s</span>
+              </div>
+              <div class="foot-metrics" id="foot-metrics" hidden>
+                <div class="metric"><span class="metric-name">YOLO</span><span class="metric-val" id="m-yolo">-</span></div>
+                <div class="metric"><span class="metric-name">人脸</span><span class="metric-val" id="m-haar">-</span></div>
+                <div class="metric"><span class="metric-name">HOG</span><span class="metric-val" id="m-hog">-</span></div>
+                <div class="metric" id="metric-ir" hidden><span class="metric-name">IR</span><span class="metric-val" id="m-ir">-</span></div>
+                <div class="metric"><span class="metric-name">倒计时</span><span class="metric-val" id="m-count">-</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card quick-card">
+          <div class="card-head">
+            <div class="card-title">存在检测</div>
+            <div class="head-right">
+              <span class="head-label">观察模式</span>
+              <button class="switch" id="obs-switch" type="button" aria-label="观察模式"><span class="knob"></span></button>
+            </div>
+          </div>
+          <div class="divider"></div>
+          <div class="setting-item">
+            <div class="setting-row"><label for="s-timeout">无人锁屏阈值</label><span class="value" id="v-timeout">30s</span></div>
+            <input class="slider" id="s-timeout" type="range" min="5" max="300" step="5" value="30" />
+          </div>
+          <div class="divider thin"></div>
+          <div class="setting-item">
+            <div class="setting-row"><label for="s-conf">YOLO 置信度</label><span class="value" id="v-conf">0.50</span></div>
+            <input class="slider" id="s-conf" type="range" min="0.20" max="0.80" step="0.05" value="0.50" />
+          </div>
+          <div class="divider thin"></div>
+          <div class="setting-item">
+            <div class="setting-row"><label for="s-nb">人脸严格度</label><span class="value" id="v-nb">3</span></div>
+            <input class="slider" id="s-nb" type="range" min="1" max="6" step="1" value="3" />
+          </div>
+          <div class="divider thin"></div>
+          <div class="setting-item">
+            <div class="setting-row"><span>全速模式</span><button class="switch" id="fs-switch" type="button" aria-label="全速模式"><span class="knob"></span></button></div>
+          </div>
+          <div class="divider thin"></div>
+          <div class="setting-item" id="interval-item">
+            <div class="setting-row"><label for="s-interval">监控采样间隔</label><span class="value" id="v-interval">1.0s</span></div>
+            <input class="slider" id="s-interval" type="range" min="0.1" max="5" step="0.1" value="1.0" />
+          </div>
+          <div class="divider thin"></div>
+          <div class="setting-item">
+            <div class="setting-row"><label for="s-dim">锁屏前暗屏时长</label><span class="value" id="v-dim">3s</span></div>
+            <input class="slider" id="s-dim" type="range" min="1" max="15" step="1" value="3" />
+          </div>
+          <div class="divider thin"></div>
+          <div class="setting-item checks">
+            <label class="check"><input type="checkbox" id="d-face" /><span id="face-model-lbl">YuNet 人脸</span></label>
+            <label class="check"><input type="checkbox" id="d-profile" /><span>人脸候选</span></label>
+            <label class="check"><input type="checkbox" id="d-upper" /><span>上半身</span></label>
+            <label class="check"><input type="checkbox" id="d-body" /><span>HOG 人体</span></label>
+          </div>
+        </div>
+      </div>
+
+      <!-- 滚动区：设置卡片 -->
+      <div class="scroll-area">
+        <div class="card">
+          <div class="setting-item">
+            <div class="setting-row"><label for="s-camera">摄像头设备</label></div>
+            <select class="select" id="s-camera"></select>
+          </div>
+          <div class="setting-item" id="ir-row" hidden>
+            <div class="divider thin"></div>
+            <div class="setting-row"><span>启用 IR 提升识别准确度</span><button class="switch" id="c-use-ir" type="button" aria-label="启用 IR 提升识别准确度"><span class="knob"></span></button></div>
+          </div>
+        </div>
+
+        <div class="card" id="preset-row" hidden>
+          <div class="setting-item">
+            <div class="setting-row"><label for="s-preset">检测组合</label><span class="value" id="v-preset">均衡</span></div>
+            <select class="select" id="s-preset"></select>
+            <div class="hint" id="preset-hint">YOLO + YuNet 双通道 AND，防误锁屏，CPU 占用最低</div>
+          </div>
+        </div>
+
+        <div class="card" id="gpu-row" hidden>
+          <div class="setting-item">
+            <div class="setting-row"><label for="s-gpu">推理设备</label><span class="value" id="v-gpu">自动</span></div>
+            <select class="select" id="s-gpu"></select>
+            <div class="hint">切换设备会加载对应模型，需重启程序生效</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="setting-item">
+            <div class="setting-row"><span>开机自启动</span><button class="switch" id="c-autostart" type="button" aria-label="开机自启动"><span class="knob"></span></button></div>
+          </div>
+          <div class="divider thin"></div>
+          <div class="setting-item" id="startup-delay-item">
+            <div class="setting-row"><label for="s-startup-delay">开机延迟启动</label><span class="value" id="v-startup-delay">不延迟</span></div>
+            <input class="slider" id="s-startup-delay" type="range" min="0" max="300" step="10" value="0" />
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="setting-item">
+            <div class="setting-row"><label for="s-input-window">键鼠活动宽限时长</label><span class="value" id="v-input-window">2s</span></div>
+            <input class="slider" id="s-input-window" type="range" min="0.5" max="10" step="0.5" value="2" />
+            <div class="hint">最近 N 秒内有键鼠动作即视为有人，重置无人倒计时</div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <section class="page" id="page-game" hidden>
+      <div class="page-head">游戏模式</div>
+      <div class="card">
+        <div class="setting-item">
+          <div class="setting-row"><label for="s-game-mode">游戏模式</label><span class="value" id="v-game-mode">自动识别</span></div>
+          <select class="select" id="s-game-mode">
+            <option value="auto">自动识别游戏（推荐）</option>
+            <option value="always">强制开启（暂停检测）</option>
+            <option value="off">关闭</option>
+          </select>
+          <div class="hint">自动识别 Steam/Epic/WeGame 等平台游戏与主流游戏进程，识别到后自动加入下方程序清单；也可手动添加任意程序。</div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <div class="card-title">程序清单</div>
+            <div class="card-sub" id="v-rule-count">0 个程序</div>
+          </div>
+          <button class="btn primary" id="btn-rule-add" type="button">添加程序</button>
+        </div>
+        <div class="divider thin"></div>
+        <div class="wl-toolbar">
+          <button class="btn" id="btn-rule-fg" type="button">记住当前程序</button>
+          <button class="btn danger" id="btn-rule-del-sel" type="button" disabled>删除所选</button>
+        </div>
+        <div class="rule-table">
+          <div class="rule-table-head"><input type="checkbox" id="rule-select-all" aria-label="全选" /><span>程序</span><span>操作</span></div>
+          <div class="rule-list" id="rule-list"></div>
+        </div>
+        <div class="hint" id="rule-tip" hidden></div>
+        <div class="hint">清单中的程序运行时，暂停推理并释放摄像头、冻结锁屏计时。</div>
+      </div>
+    </section>
+
+    <section class="page" id="page-samples" hidden>
+      <div class="page-head">样本学习</div>
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <div class="card-title">漏检留样与学习</div>
+            <div class="card-sub" id="sample-stat">已留样 0 组</div>
+          </div>
+          <button class="switch" id="samples-switch" type="button" aria-label="漏检留样"><span class="knob"></span></button>
+        </div>
+        <div class="divider"></div>
+        <div class="setting-item">
+          <div class="btn-row">
+            <button class="btn primary" id="btn-learn" type="button">开始学习</button>
+            <button class="btn" id="btn-apply" type="button" disabled>应用推荐</button>
+            <button class="btn" id="btn-review" type="button">复核样本</button>
+            <button class="btn" id="btn-open-samples" type="button">打开目录</button>
+            <button class="btn danger" id="btn-clear-samples" type="button">清除留样</button>
+          </div>
+          <div class="learn-box" id="learn-box">回放留样原图校准 YOLO 置信度与人脸严格度，不重新训练模型。</div>
+          <label class="check" style="margin-top:10px"><input type="checkbox" id="c-autolearn" /><span>每新增 10 组留样自动后台学习</span></label>
+        </div>
+        <div class="divider thin"></div>
+        <div class="setting-item">
+          <div class="setting-row"><label for="s-window">留样真值窗口</label><span class="value" id="v-window">2s</span></div>
+          <input class="slider" id="s-window" type="range" min="1" max="10" step="1" value="2" />
+          <div class="hint">最近 N 秒内有键鼠动作却判无人时，保存为学习样本</div>
+        </div>
+        <div class="review-panel" id="review-panel" hidden>
+          <div class="divider thin"></div>
+          <div class="setting-row"><strong>复核留样</strong><button class="btn small" id="btn-review-close" type="button">收起</button></div>
+          <div class="review-body">
+            <img id="review-thumb" alt="留样预览" hidden />
+            <div class="review-list" id="review-list"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="page" id="page-about" hidden>
+      <div class="card about-card">
+        <div class="card-title">关于 PresenceLock</div>
+        <div class="card-sub">摄像头存在检测 · 持续无人自动锁屏</div>
+        <div class="divider"></div>
+        <div class="kv"><span>版本</span><span id="about-version">2.1.2 · Native</span></div>
+        <div class="kv"><span>判定规则</span><span>YOLOv8 + 人脸 / 姿态双通道确认（AND）</span></div>
+        <div class="kv"><span>模型</span><span id="about-model">models/yolov8n.onnx</span></div>
+        <div class="kv"><span>配置文件</span><span id="about-config">程序目录/config.json</span></div>
+        <div class="kv"><span>日志文件</span><span id="about-log">样本目录\presence_lock.log</span></div>
+        <div class="kv"><span>样本目录</span><span id="about-samples">自动选择</span></div>
+        <div class="divider"></div>
+        <div class="btn-row">
+          <button class="btn" id="btn-open-log" type="button">打开日志目录</button>
+          <button class="btn" id="btn-about-samples" type="button">打开样本目录</button>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="modal-mask" id="rule-modal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="rule-modal-title">
+    <div class="modal-head">
+      <div class="card-title" id="rule-modal-title">添加程序</div>
+      <button class="modal-close" id="btn-rule-close" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="modal-field">
+        <div class="modal-row">
+          <input class="input" id="rule-match" type="text" placeholder="输入程序路径，如 D:/Games/mygame/mygame.exe" spellcheck="false" />
+          <button class="btn primary" id="btn-rule-browse" type="button">选择程序</button>
+        </div>
+      </div>
+      <div class="recent-head">
+        <span>最近运行的程序</span>
+        <label class="check"><input type="checkbox" id="rule-hide-system" checked /><span>隐藏系统程序</span></label>
+        <button class="btn small" id="btn-rule-refresh" type="button">刷新</button>
+      </div>
+      <div class="recent-list" id="rule-recent-list"></div>
+    </div>
+    <div class="modal-foot">
+      <span class="hint" id="rule-modal-tip"></span>
+      <div class="btn-row">
+        <button class="btn primary" id="btn-rule-save" type="button">添加</button>
+        <button class="btn" id="btn-rule-cancel" type="button">取消</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="renderer.js"></script>
+</body>
+</html>

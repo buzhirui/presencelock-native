@@ -1,0 +1,872 @@
+const $ = (id) => document.getElementById(id);
+let cfg = {};
+let state = null;
+let enabled = true;
+let debugOn = false;
+let inspect = false;
+let autostart = false;
+let autostartBusy = false;
+let rec = null;
+let learnBusy = false;
+let sampleTotal = 0;
+let debounceTimer = {};
+let gpus = [];
+
+const PRESETS = [
+  { id: 'balanced', label: '均衡 · 防误锁屏', short: '均衡',
+    hint: 'YOLO + YuNet 双通道 AND · 误报低、CPU 占用最低',
+    needs: [], face_model: 'yunet', pose: false },
+  { id: 'face_enhanced', label: '人脸增强 · SCRFD', short: '人脸增强',
+    hint: 'YOLO + SCRFD 双通道 AND · 侧脸 / 小脸 / 遮挡更准',
+    needs: ['scrfd'], face_model: 'scrfd', pose: false },
+  { id: 'pose_guard', label: '姿态兜底 · 骨架确认', short: '姿态兜底',
+    hint: 'YOLO + YuNet + 姿态骨架 · 背身 / 半遮挡时用人骨架确认',
+    needs: ['pose'], face_model: 'yunet', pose: true },
+  { id: 'high_recall', label: '高召回 · 全增强', short: '高召回',
+    hint: 'YOLO + SCRFD + 姿态骨架 · 抗背身 / 侧脸，召回最高',
+    needs: ['scrfd', 'pose'], face_model: 'scrfd', pose: true },
+];
+
+function send(cmd) { window.pl.send(cmd); }
+
+function setSwitch(el, on) { el.classList.toggle('on', !!on); }
+
+function formatDelay(v) { return Number(v) <= 0 ? '不延迟' : `${Math.round(v)}s`; }
+
+function syncStartupDelayLock() {
+  const locked = !autostart;
+  $('s-startup-delay').disabled = locked;
+  $('startup-delay-item').classList.toggle('is-disabled', locked);
+}
+
+function syncIntervalLock() {
+  const on = !!(cfg && cfg.full_speed);
+  setSwitch($('fs-switch'), on);
+  $('s-interval').disabled = on;
+  $('interval-item').classList.toggle('is-disabled', on);
+  $('v-interval').textContent = on ? '全速' : `${Number(cfg.interval).toFixed(1)}s`;
+}
+
+function syncDimLock() {
+  const maxDim = Math.max(1, Math.min(15, Math.round(Number(cfg.timeout) || 30)));
+  const el = $('s-dim');
+  el.max = String(maxDim);
+  const dim = Math.min(maxDim, Math.round(Number(cfg.dim_seconds) || 3));
+  el.value = String(dim);
+  $('v-dim').textContent = `${dim}s`;
+  updateSliderFill(el);
+  if (Math.round(Number(cfg.dim_seconds) || 3) > maxDim) {
+    cfg.dim_seconds = maxDim;
+    patchConfig({ dim_seconds: maxDim });
+  }
+}
+
+function selectedCameraInfo() {
+  const sel = $('s-camera');
+  const cameras = sel._cameras || [];
+  return cameras.find((c) => String(c.index ?? c[0]) === String(sel.value)) || null;
+}
+
+function syncIRRow() {
+  const info = selectedCameraInfo();
+  const supported = !!(info && (info.hello_supported || info.helloSupported));
+  if (!supported && cfg.use_ir) cfg.use_ir = false;
+  $('ir-row').hidden = !supported;
+  setSwitch($('c-use-ir'), supported && !!cfg.use_ir);
+}
+
+function syncGPURow() {
+  const row = $('gpu-row');
+  if (!row) return;
+  row.hidden = false;
+  const list = Array.isArray(gpus) ? gpus : [];
+  const discrete = list.find((g) => g.discrete);
+  const integrated = list.find((g) => !g.discrete);
+  const opts = [{ v: 'auto', t: '自动（系统默认）' }];
+  const installed = Array.isArray(cfg.installed_models) ? cfg.installed_models : null;
+  const has = (k) => !installed || !installed.length || installed.includes(k);
+  if (has('dgpu') && discrete) opts.push({ v: 'dgpu', t: `独显 · ${discrete.name}` });
+  if (has('igpu') && integrated) opts.push({ v: 'igpu', t: `集显 · ${integrated.name}` });
+  if (has('cpu')) opts.push({ v: 'cpu', t: 'CPU 处理器' });
+  const sel = $('s-gpu');
+  sel.innerHTML = '';
+  for (const o of opts) {
+    const el = document.createElement('option');
+    el.value = o.v;
+    el.textContent = o.t;
+    sel.appendChild(el);
+  }
+  let dev = String(cfg.compute_device || 'auto');
+  if (!opts.some((o) => o.v === dev)) dev = 'auto';
+  sel.value = dev;
+  $('v-gpu').textContent = sel.selectedOptions[0].textContent.split(' · ')[0];
+}
+
+function syncPresetRow() {
+  const row = $('preset-row');
+  if (!row || !cfg || !cfg.detectors) return;
+  const installed = Array.isArray(cfg.installed_models) ? cfg.installed_models : [];
+  const avail = PRESETS.filter((p) => p.needs.every((k) => installed.includes(k)));
+  const sel = $('s-preset');
+  sel.innerHTML = '';
+  for (const p of avail) {
+    const el = document.createElement('option');
+    el.value = p.id;
+    el.textContent = p.label;
+    sel.appendChild(el);
+  }
+  const fm = cfg.face_model === 'scrfd' ? 'scrfd' : 'yunet';
+  const pose = !!cfg.detectors.POSE;
+  const cur = fm === 'scrfd' && pose ? 'high_recall'
+    : fm === 'scrfd' ? 'face_enhanced'
+    : pose ? 'pose_guard' : 'balanced';
+  const active = avail.some((p) => p.id === cur) ? cur : 'balanced';
+  sel.value = active;
+  const p = avail.find((x) => x.id === active) || PRESETS[0];
+  $('v-preset').textContent = p.short;
+  $('preset-hint').textContent = p.hint;
+  const faceLbl = $('face-model-lbl');
+  if (faceLbl) faceLbl.textContent = fm === 'scrfd' ? 'SCRFD 人脸' : 'YuNet 人脸';
+  row.hidden = avail.length < 2;
+}
+
+let recentProcs = [];
+
+function getRules() {
+  const r = cfg && cfg.process_rules;
+  if (!Array.isArray(r)) return [];
+  return r.filter((x) => x && typeof x.match === 'string' && x.match.trim())
+          .map((x) => ({ match: x.match.trim() }));
+}
+
+function ruleTip(text) {
+  const el = $('rule-tip');
+  if (!el) return;
+  el.textContent = text;
+  el.hidden = !text;
+  if (text) setTimeout(() => { el.hidden = true; }, 4000);
+}
+
+function saveRules(rules) {
+  cfg.process_rules = rules;
+  patchConfig({ process_rules: rules });
+  renderRules();
+}
+
+function shortRuleName(match) {
+  const parts = match.replace(/\//g, '\\').split('\\');
+  return parts[parts.length - 1] || match;
+}
+
+function ruleIcon(text) {
+  const ch = (text || '?').trim()[0] || '?';
+  const el = document.createElement('span');
+  el.className = 'rule-ico';
+  el.textContent = ch.toUpperCase();
+  if ('ABCDEFGHIJKLMNOPQRSTUVWXYZ'.includes(ch.toUpperCase())) {
+    el.style.background = 'var(--blue-soft)';
+    el.style.color = 'var(--blue)';
+  } else {
+    el.style.background = 'var(--amber-soft)';
+    el.style.color = 'var(--amber)';
+  }
+  return el;
+}
+
+function syncRuleSelection() {
+  const checks = Array.from(document.querySelectorAll('#rule-list .rule-check'));
+  const n = checks.filter((c) => c.checked).length;
+  const btn = $('btn-rule-del-sel');
+  if (btn) {
+    btn.disabled = n === 0;
+    btn.textContent = n ? `删除所选 (${n})` : '删除所选';
+  }
+  const all = $('rule-select-all');
+  if (all) all.checked = checks.length > 0 && n === checks.length;
+}
+
+function renderRules() {
+  const list = $('rule-list');
+  if (!list) return;
+  const rules = getRules();
+  $('v-rule-count').textContent = `${rules.length} 个程序`;
+  list.innerHTML = '';
+  const all = $('rule-select-all');
+  if (all) { all.checked = false; all.disabled = !rules.length; }
+  syncRuleSelection();
+  if (!rules.length) {
+    const empty = document.createElement('div');
+    empty.className = 'rule-empty';
+    empty.textContent = '暂无程序，点右上角「添加程序」或「记住当前程序」';
+    list.appendChild(empty);
+    return;
+  }
+  rules.forEach((r, idx) => {
+    const row = document.createElement('div');
+    row.className = 'rule-row';
+    const chk = document.createElement('input');
+    chk.type = 'checkbox'; chk.className = 'rule-check';
+    chk.onchange = syncRuleSelection;
+
+    const short = shortRuleName(r.match);
+    const slash = Math.max(r.match.lastIndexOf('\\'), r.match.lastIndexOf('/'));
+    const prog = document.createElement('div');
+    prog.className = 'rule-prog';
+    const tx = document.createElement('div');
+    tx.className = 'rule-prog-text';
+    const nm = document.createElement('span');
+    nm.className = 'rule-prog-name'; nm.textContent = short; nm.title = r.match;
+    const pa = document.createElement('span');
+    pa.className = 'rule-prog-path';
+    pa.textContent = slash > 0 ? r.match.slice(0, slash) : 'exe 名 / 路径 / 通配符';
+    pa.title = r.match;
+    tx.append(nm, pa);
+    prog.append(ruleIcon(short), tx);
+
+    const ops = document.createElement('div');
+    ops.className = 'rule-ops';
+    const del = document.createElement('button');
+    del.className = 'btn small danger'; del.type = 'button'; del.textContent = '删除';
+    del.onclick = () => {
+      const next = getRules();
+      next.splice(idx, 1);
+      saveRules(next);
+    };
+    ops.append(del);
+    row.append(chk, prog, ops);
+    list.appendChild(row);
+  });
+}
+
+function isSystemProc(p) {
+  const s = (p.path || '').toLowerCase();
+  return s.includes('\\windows\\') || s.includes('\\programdata\\') ||
+    /^(svchost|dllhost|runtimebroker|conhost|dwm|sihost|ctfmon|searchindexer|spoolsv|audiodg)\.exe$/i.test(p.exe || '');
+}
+
+function renderRecentProcs() {
+  const box = $('rule-recent-list');
+  if (!box) return;
+  box.innerHTML = '';
+  const hide = $('rule-hide-system').checked;
+  const list = recentProcs.filter((p) => !hide || !isSystemProc(p));
+  if (!list.length) {
+    const e = document.createElement('div');
+    e.className = 'recent-empty';
+    e.textContent = '暂无最近运行的程序，可打开目标程序后点「刷新」，或手动输入路径';
+    box.appendChild(e);
+    return;
+  }
+  const cur = $('rule-match').value.trim().toLowerCase();
+  list.forEach((p) => {
+    const it = document.createElement('div');
+    it.className = 'recent-item';
+    if (cur && cur === (p.path || '').toLowerCase()) it.classList.add('selected');
+    const name = p.exe || shortRuleName(p.path || '');
+    const tx = document.createElement('div');
+    tx.className = 'recent-text';
+    const nm = document.createElement('span');
+    nm.className = 'recent-name'; nm.textContent = name;
+    const pa = document.createElement('span');
+    pa.className = 'recent-path'; pa.textContent = p.path || ''; pa.title = p.path || '';
+    tx.append(nm, pa);
+    it.append(ruleIcon(name), tx);
+    it.onclick = () => {
+      $('rule-match').value = p.path || p.exe || '';
+      $('rule-modal-tip').textContent = '';
+      renderRecentProcs();
+    };
+    box.appendChild(it);
+  });
+}
+
+async function loadRecentProcs() {
+  try {
+    const res = await window.pl.recentProcesses();
+    recentProcs = (res && Array.isArray(res.processes)) ? res.processes : [];
+  } catch (_) { recentProcs = []; }
+  renderRecentProcs();
+}
+
+function openRuleModal() {
+  $('rule-modal-title').textContent = '添加程序';
+  $('rule-match').value = '';
+  $('rule-modal-tip').textContent = '';
+  $('rule-modal').hidden = false;
+  loadRecentProcs();
+  setTimeout(() => $('rule-match').focus(), 30);
+}
+
+function closeRuleModal() {
+  $('rule-modal').hidden = true;
+}
+
+function saveRuleModal() {
+  const m = $('rule-match').value.trim();
+  if (!m) {
+    $('rule-modal-tip').textContent = '请输入程序路径或名称（必填）';
+    $('rule-match').focus();
+    return;
+  }
+  const next = getRules();
+  const i = next.findIndex((x) => x.match.toLowerCase() === m.toLowerCase());
+  if (i < 0) next.push({ match: m });
+  saveRules(next);
+  closeRuleModal();
+  ruleTip(`已添加：${m}，运行时暂停检测`);
+}
+
+function updateSliderFill(el) {
+  const pct = (Number(el.value) - Number(el.min)) / (Number(el.max) - Number(el.min)) * 100;
+  el.style.setProperty('--pct', pct.toFixed(1) + '%');
+}
+
+function patchConfig(patch, delay = 0) {
+  const apply = () => send({ cmd: 'set_config', patch });
+  if (delay <= 0) { apply(); return; }
+  clearTimeout(debounceTimer[patch._key || 'default']);
+  debounceTimer[patch._key || 'default'] = setTimeout(apply, delay);
+}
+
+function syncControls() {
+  if (!cfg || !cfg.detectors) return;
+  setSwitch($('master-switch'), enabled);
+  setSwitch($('obs-switch'), inspect);
+  setSwitch($('samples-switch'), cfg.samples);
+  setSwitch($('debug-switch'), debugOn);
+
+  $('s-timeout').value = cfg.timeout;
+  $('v-timeout').textContent = `${Math.round(cfg.timeout)}s`;
+  $('s-conf').value = cfg.yolo_conf;
+  $('v-conf').textContent = Number(cfg.yolo_conf).toFixed(2);
+  $('s-nb').value = cfg.min_neighbors;
+  $('v-nb').textContent = String(cfg.min_neighbors);
+  $('s-interval').value = cfg.interval;
+  syncIntervalLock();
+  syncDimLock();
+  const truthWin = Number(cfg.sample_truth_window ?? cfg.input_window ?? 2);
+  $('s-window').value = truthWin;
+  $('v-window').textContent = `${Math.round(truthWin)}s`;
+  const inputWin = Number(cfg.input_window ?? 2);
+  $('s-input-window').value = inputWin;
+  $('v-input-window').textContent = `${inputWin}s`;
+  document.querySelectorAll('.slider').forEach(updateSliderFill);
+
+  $('d-face').checked = !!cfg.detectors.FACE;
+  $('d-profile').checked = !!cfg.detectors.PROFILE;
+  $('d-upper').checked = !!cfg.detectors.UPPER;
+  $('d-body').checked = !!cfg.detectors.BODY;
+  $('c-autolearn').checked = !!cfg.auto_learn;
+  setSwitch($('c-autostart'), autostart);
+  const delay = Math.min(300, Math.max(0, Number(cfg.startup_delay) || 0));
+  $('s-startup-delay').value = String(Math.round(delay / 10) * 10);
+  $('v-startup-delay').textContent = formatDelay($('s-startup-delay').value);
+  updateSliderFill($('s-startup-delay'));
+  syncStartupDelayLock();
+  const gm = cfg.game_mode || 'auto';
+  $('s-game-mode').value = gm;
+  $('v-game-mode').textContent = gm === 'always' ? '强制开启' : gm === 'off' ? '已关闭' : '自动识别';
+
+  const sel = $('s-camera');
+  const cameras = sel._cameras || [];
+  const wanted = cfg.camera !== undefined && cfg.camera !== null ? String(cfg.camera) : '';
+  if (wanted && [...sel.options].some((o) => o.value === wanted)) sel.value = wanted;
+  else if (cameras.length) {
+    const first = cameras[0];
+    const idx = Array.isArray(first) ? first[0] : first.index;
+    if (idx !== undefined) sel.value = String(idx);
+  }
+  syncIRRow();
+  syncPresetRow();
+  syncGPURow();
+  renderRules();
+}
+
+function renderState(s) {
+  state = s;
+  if (!s) return;
+  const timeout = Number(s.timeout || cfg.timeout || 30);
+  const mode = $('mode-lbl');
+  const main = $('main-status');
+  main.className = 'status-main';
+  let barPct = 0;
+  let countTxt = `${Math.round(s.elapsed || 0)}s / ${Math.round(timeout)}s`;
+
+  if (!s.enabled) {
+    mode.textContent = '已停用';
+    main.textContent = 'PresenceLock 未运行';
+    main.classList.add('red');
+    countTxt = '--';
+  } else if (s.game_mode) {
+    if (s.gate === 'TIMER HOLD') {
+      mode.textContent = '游戏模式';
+      main.textContent = '锁屏计时已冻结';
+      countTxt = '冻结';
+    } else if (s.gate === 'CAM OFF') {
+      mode.textContent = '游戏模式';
+      main.textContent = '推理与摄像头已暂停';
+      countTxt = '暂停';
+    } else {
+      mode.textContent = '游戏模式';
+      main.textContent = '推理已暂停 · 锁屏计时冻结';
+      countTxt = '暂停';
+    }
+    main.classList.add('amber');
+  } else if (s.camera_error) {
+    mode.textContent = '摄像头异常';
+    main.textContent = String(s.camera_error).slice(0, 26);
+    main.classList.add('red');
+    countTxt = '--';
+  } else if (s.inspect) {
+    mode.textContent = '观察模式';
+    main.textContent = '暂停锁屏计时';
+    main.classList.add('amber');
+    countTxt = '暂停';
+  } else if (s.stable) {
+    mode.textContent = '监控中';
+    main.textContent = '有人 · 不锁屏';
+    main.classList.add('green');
+    countTxt = `0s / ${Math.round(timeout)}s`;
+  } else if (s.dimming) {
+    mode.textContent = '即将锁屏';
+    main.textContent = `即将锁屏 · ${Math.max(0, Math.ceil(s.remaining || 0))}s`;
+    main.classList.add('red');
+    // 暗屏阶段进度条继续按已等待时间推进到 100%，不要提前跳满卡住
+    barPct = Math.min(100, Math.max(1, (s.elapsed || 0) / Math.max(1, timeout) * 100));
+  } else {
+    mode.textContent = '监控中';
+    main.textContent = `无人 ${Math.round(s.elapsed || 0)}s · 倒计时中`;
+    main.classList.add('blue');
+    barPct = Math.min(100, Math.max(1, (s.elapsed || 0) / Math.max(1, timeout) * 100));
+  }
+  $('main-status').textContent = main.textContent;
+  $('bar-fill').style.width = `${barPct}%`;
+  $('bar-fill').classList.toggle('danger', !!s.dimming);
+  $('foot-count').textContent = countTxt;
+  $('m-count').textContent = countTxt;
+  const speedTxt = Number(s.interval) <= 0 ? '全速' : `${Number(s.interval || 1).toFixed(1)}s 采样`;
+  $('foot-cam').textContent = `摄像头 #${s.camera ?? '-'} · ${speedTxt}`;
+  $('timing-lbl').textContent = s.debug
+    ? `YOLO ${Math.round(s.detect_ms || 0)}ms · 全速`
+    : speedTxt;
+
+  const c = s.counts || {};
+  const yolo = `${c.YOLO || 0} 人` + (s.yolo_max_conf ? ` · ${s.yolo_max_conf.toFixed(2)}` : '');
+  $('m-yolo').textContent = yolo;
+  $('m-haar').textContent = `${(c.FACE || 0) + (c.PROFILE || 0) + (c.UPPER || 0)} 命中`;
+  $('m-hog').textContent = `${c.BODY || 0} 命中`;
+  $('m-ir').textContent = s.ir_active ? (s.ir_hit ? '命中' : '待命') : '-';
+  $('metric-ir').hidden = !s.ir_active;
+  $('foot-summary').hidden = !!s.debug;
+  $('foot-metrics').hidden = !s.debug;
+
+  const st = s.sample_stats || {};
+  sampleTotal = st.total || 0;
+  $('sample-stat').textContent = `已留样 ${sampleTotal} 组（${st.positive || 0} 正 / ${st.negative || 0} 负）`
+    + (st.last_time ? ` · 上次 ${st.last_time}` : '');
+
+  // 状态横幅
+  const banner = $('banner');
+  let text = '', cls = '';
+  if (!s.enabled) { text = 'PresenceLock 已停用，不会执行无人锁屏（可在托盘右键重新开启）'; cls = 'info'; }
+  else if (s.game_mode) {
+    text = s.gate === 'TIMER HOLD'
+      ? '游戏模式程序生效：仅冻结锁屏计时，摄像头与推理保持运行'
+      : s.gate === 'CAM OFF'
+        ? '游戏模式程序生效：推理与摄像头已暂停，锁屏计时保持正常'
+        : '游戏模式已生效：推理与摄像头已暂停，锁屏计时冻结；退出游戏后自动恢复';
+    cls = 'info';
+  }
+  else if (s.inspect) { text = '观察模式已开启，暂停锁屏计时；可在「存在检测」中关闭观察模式恢复保护'; }
+  if (s.camera_error) { text = `摄像头异常：${s.camera_error}`; cls = 'error'; }
+  banner.hidden = !text;
+  banner.className = 'banner' + (cls ? ' ' + cls : '');
+  banner.textContent = text;
+}
+
+function handleMessage(msg) {
+  switch (msg.type) {
+    case 'hello':
+      cfg = msg.config || {};
+      enabled = !!msg.enabled;
+      inspect = !!msg.inspect;
+      debugOn = false;
+      gpus = msg.gpus || [];
+      renderCameras(msg.cameras || []);
+      syncGPURow();
+      window.pl.info().then((info) => {
+        autostart = !!info.isAutostart;
+        $('about-version').textContent = `${info.version}${info.flavor ? ' · ' + info.flavor : ''}`;
+        $('about-log').textContent = msg.log_path || info.logPath;
+        if ($('about-samples')) $('about-samples').textContent = msg.sample_dir || info.sampleDir || '自动选择';
+        if ($('about-model')) {
+          const paths = cfg.model_paths || {};
+          const mf = paths[cfg.compute_device] || Object.values(paths)[0] || 'models/yolov8n.onnx';
+          $('about-model').textContent = `${mf}（${msg.compute_backend || 'ONNX Runtime'}）`;
+        }
+        syncControls();
+      });
+      break;
+    case 'config':
+      cfg = msg.config || cfg;
+      if (typeof msg.enabled === 'boolean') enabled = msg.enabled;
+      if (typeof msg.inspect === 'boolean') inspect = msg.inspect;
+      if (typeof msg.debug === 'boolean') debugOn = msg.debug;
+      syncControls();
+      break;
+    case 'enabled':
+      enabled = !!msg.value;
+      setSwitch($('master-switch'), enabled);
+      break;
+    case 'debug':
+      debugOn = !!msg.value;
+      setSwitch($('debug-switch'), debugOn);
+      break;
+    case 'state':
+      renderState(msg.data);
+      break;
+    case 'frame': {
+      const img = $('frame-img');
+      img.src = 'data:image/jpeg;base64,' + msg.data;
+      img.hidden = false;
+      $('frame-placeholder').hidden = true;
+      break;
+    }
+    case 'cameras':
+      renderCameras(msg.cameras || []);
+      break;
+    case 'learn_progress':
+      $('learn-box').textContent = `正在回放 ${msg.done}/${msg.total} 组留样…`;
+      break;
+    case 'learn': {
+      learnBusy = false;
+      $('btn-learn').disabled = false;
+      $('btn-learn').textContent = '开始学习';
+      const res = msg.result || msg;
+      if (!res.ok) {
+        $('learn-box').textContent = '学习失败：' + (res.reason || '未知原因');
+        rec = null;
+        $('btn-apply').disabled = true;
+        return;
+      }
+      rec = res.recommend;
+      const cur = res.current;
+      $('learn-box').textContent =
+        `当前参数：YOLO ${cur.yolo_conf.toFixed(2)} / 人脸严格度 ${cur.min_neighbors} -> 召回 ${(cur.recall * 100).toFixed(0)}%，误报 ${cur.false_positive}\n` +
+        `推荐参数：YOLO ${rec.yolo_conf.toFixed(2)} / 人脸严格度 ${rec.min_neighbors} -> 召回 ${(rec.recall * 100).toFixed(0)}%，误报 ${rec.false_positive}\n` +
+        `共 ${res.usable || res.total} 组有效留样；点「应用推荐」热生效并写回 config.json`;
+      $('btn-apply').disabled = false;
+      break;
+    }
+    case 'review': {
+      if (msg.error) { $('learn-box').textContent = '复核失败：' + msg.error; return; }
+      if (msg.thumb !== undefined) {
+        const img = $('review-thumb');
+        if (msg.thumb) { img.src = 'data:image/jpeg;base64,' + msg.thumb; img.hidden = false; }
+        else img.hidden = true;
+      }
+      if (msg.items) renderReviewList(msg.items);
+      break;
+    }
+    case 'cleared': {
+      if (!msg.ok) {
+        $('learn-box').textContent = '清除留样失败：' + (msg.reason || '未知原因');
+        break;
+      }
+      sampleTotal = 0;
+      $('sample-stat').textContent = '已留样 0 组（0 正 / 0 负）';
+      $('learn-box').textContent = `已清除 ${msg.removed || 0} 个留样文件（日志与配置保留）。`;
+      $('review-panel').hidden = true;
+      rec = null;
+      $('btn-apply').disabled = true;
+      break;
+    }
+  }
+}
+
+function renderCameras(cameras) {
+  const sel = $('s-camera');
+  sel._cameras = cameras;
+  sel.innerHTML = '';
+  if (!cameras.length) {
+    const o = document.createElement('option');
+    o.value = ''; o.textContent = '未枚举到摄像头';
+    sel.appendChild(o);
+    syncGPURow();
+    return;
+  }
+  for (const c of cameras) {
+    const idx = Array.isArray(c) ? c[0] : c.index;
+    const name = Array.isArray(c) ? c[1] : c.name;
+    if (idx === undefined || idx === null) continue;
+    const o = document.createElement('option');
+    o.value = String(idx);
+    o.textContent = `#${idx}  ${name || '未命名设备'}`;
+    sel.appendChild(o);
+  }
+  const wanted = cfg.camera !== undefined && cfg.camera !== null ? String(cfg.camera) : '';
+  if (wanted && [...sel.options].some((o) => o.value === wanted)) sel.value = wanted;
+  syncIRRow();
+  syncPresetRow();
+  syncGPURow();
+  renderRules();
+}
+
+function renderReviewList(items) {
+  const box = $('review-list');
+  box.innerHTML = '';
+  const names = { positive: '漏检正样本', negative: '确认无人', excluded: '剔除' };
+  for (const it of items) {
+    const row = document.createElement('div');
+    row.className = 'review-item';
+    const name = document.createElement('span');
+    name.textContent = `${it.time || it.raw}  ${it.gate || ''}`;
+    name.style.cursor = 'pointer';
+    name.onclick = () => send({ cmd: 'review', action: 'thumb', sample: it.raw });
+    const sel = document.createElement('select');
+    for (const [k, v] of Object.entries(names)) {
+      const o = document.createElement('option');
+      o.value = k; o.textContent = v;
+      if (k === it.label) o.selected = true;
+      sel.appendChild(o);
+    }
+    sel.onchange = () => {
+      send({ cmd: 'review', action: 'label', sample: it.raw, label: sel.value });
+      send({ cmd: 'sample_stats' });
+    };
+    row.appendChild(name);
+    row.appendChild(sel);
+    box.appendChild(row);
+  }
+}
+
+function bindEvents() {
+  // 导航
+  document.querySelectorAll('.nav-item').forEach((b) => {
+    b.onclick = () => {
+      document.querySelectorAll('.nav-item').forEach((x) => x.classList.remove('active'));
+      b.classList.add('active');
+      document.querySelectorAll('.page').forEach((p) => {
+        p.hidden = p.id !== 'page-' + b.dataset.page;
+      });
+    };
+  });
+
+  // 开关
+  $('master-switch').onclick = () => {
+    enabled = !enabled;
+    setSwitch($('master-switch'), enabled);
+    send({ cmd: 'set_enabled', value: enabled });
+  };
+  $('obs-switch').onclick = () => {
+    inspect = !inspect;
+    setSwitch($('obs-switch'), inspect);
+    patchConfig({ inspect });
+  };
+  $('samples-switch').onclick = () => {
+    cfg.samples = !cfg.samples;
+    setSwitch($('samples-switch'), cfg.samples);
+    patchConfig({ samples: cfg.samples });
+  };
+  $('debug-switch').onclick = () => {
+    debugOn = !debugOn;
+    setSwitch($('debug-switch'), debugOn);
+    send({ cmd: 'set_debug', value: debugOn });
+  };
+  $('fs-switch').onclick = () => {
+    cfg.full_speed = !cfg.full_speed;
+    syncIntervalLock();
+    patchConfig({ full_speed: cfg.full_speed });
+  };
+
+  // 滑块：拖动即时更新显示，防抖 120ms 下发后端热生效
+  const slider = (id, valId, fmt, key, parse) => {
+    const el = $(id);
+    el.oninput = () => {
+      if (el.disabled) return;
+      const v = parse(el.value);
+      $(valId).textContent = fmt(v);
+      updateSliderFill(el);
+      patchConfig({ [key]: v, _key: key }, 120);
+    };
+  };
+  slider('s-timeout', 'v-timeout', (v) => `${Math.round(v)}s`, 'timeout', Number);
+  // 暗屏时长上限随锁屏阈值联动，避免出现「暗屏时长 > 无人阈值」的边界情况
+  $('s-timeout').addEventListener('input', () => {
+    cfg.timeout = Number($('s-timeout').value);
+    syncDimLock();
+  });
+  slider('s-conf', 'v-conf', (v) => v.toFixed(2), 'yolo_conf', Number);
+  slider('s-nb', 'v-nb', (v) => String(Math.round(v)), 'min_neighbors', Number);
+  slider('s-interval', 'v-interval', (v) => (cfg.full_speed ? '全速' : `${v.toFixed(1)}s`), 'interval', Number);
+  slider('s-dim', 'v-dim', (v) => `${Math.round(v)}s`, 'dim_seconds', Number);
+  slider('s-input-window', 'v-input-window', (v) => `${v}s`, 'input_window', Number);
+  slider('s-window', 'v-window', (v) => `${Math.round(v)}s`, 'sample_truth_window', Number);
+  slider('s-startup-delay', 'v-startup-delay', formatDelay, 'startup_delay', Number);
+
+  // 检测器与摄像头
+  for (const [id, key] of [['d-face', 'FACE'], ['d-profile', 'PROFILE'],
+                           ['d-upper', 'UPPER'], ['d-body', 'BODY']]) {
+    $(id).onchange = () => patchConfig({ detectors: { [key]: $(id).checked } });
+  }
+  $('s-camera').onchange = () => {
+    const info = selectedCameraInfo();
+    const supported = !!(info && (info.hello_supported || info.helloSupported));
+    const patch = { camera: $('s-camera').value };
+    if (!supported && cfg.use_ir) {
+      cfg.use_ir = false;
+      patch.use_ir = false;
+    }
+    patchConfig(patch);
+    syncIRRow();
+  };
+  $('c-use-ir').onclick = () => {
+    cfg.use_ir = !cfg.use_ir;
+    setSwitch($('c-use-ir'), cfg.use_ir);
+    patchConfig({ use_ir: cfg.use_ir });
+  };
+  $('s-preset').onchange = () => {
+    const p = PRESETS.find((x) => x.id === $('s-preset').value);
+    if (!p) return;
+    cfg.model_preset = p.id;
+    cfg.face_model = p.face_model;
+    cfg.detectors.POSE = p.pose;
+    $('v-preset').textContent = p.short;
+    $('preset-hint').textContent = p.hint;
+    patchConfig({ model_preset: p.id, face_model: p.face_model,
+                  detectors: { POSE: p.pose } });
+  };
+  $('s-game-mode').onchange = () => {
+    const gm = $('s-game-mode').value;
+    cfg.game_mode = gm;
+    $('v-game-mode').textContent = gm === 'always' ? '强制开启' : gm === 'off' ? '已关闭' : '自动识别';
+    patchConfig({ game_mode: gm });
+  };
+
+  $('btn-rule-add').onclick = () => openRuleModal(-1);
+  $('btn-rule-close').onclick = closeRuleModal;
+  $('btn-rule-cancel').onclick = closeRuleModal;
+  $('btn-rule-save').onclick = saveRuleModal;
+  $('rule-modal').onclick = (e) => { if (e.target === $('rule-modal')) closeRuleModal(); };
+  $('rule-match').onkeydown = (e) => { if (e.key === 'Enter') saveRuleModal(); };
+  $('rule-hide-system').onchange = renderRecentProcs;
+  $('btn-rule-refresh').onclick = loadRecentProcs;
+  $('btn-rule-browse').onclick = async () => {
+    try {
+      const res = await window.pl.pickExe();
+      if (res && res.ok && res.path) {
+        $('rule-match').value = res.path;
+        $('rule-modal-tip').textContent = '';
+      }
+    } catch (_) { $('rule-modal-tip').textContent = '当前运行环境不支持浏览选择程序，请手动输入'; }
+  };
+  $('rule-select-all').onchange = () => {
+    const on = $('rule-select-all').checked;
+    document.querySelectorAll('#rule-list .rule-check').forEach((c) => { c.checked = on; });
+    syncRuleSelection();
+  };
+  $('btn-rule-del-sel').onclick = () => {
+    const all = getRules();
+    const checks = Array.from(document.querySelectorAll('#rule-list .rule-check'));
+    const keep = all.filter((_, i) => !(checks[i] && checks[i].checked));
+    if (keep.length === all.length) return;
+    saveRules(keep);
+    ruleTip(`已移出 ${all.length - keep.length} 个程序`);
+  };
+  $('btn-rule-fg').onclick = async () => {
+    try {
+      const res = await window.pl.foregroundProcess();
+      if (res && res.ok && res.exe) {
+        const m = res.exe;
+        const next = getRules().filter((r) => r.match.toLowerCase() !== m.toLowerCase());
+        next.push({ match: m });
+        saveRules(next);
+        ruleTip(`已记住：${m}`);
+      } else {
+        ruleTip('未检测到可记录的外部程序，请先打开目标程序再点此按钮');
+      }
+    } catch (_) { ruleTip('当前运行环境不支持读取前台程序'); }
+  };
+
+  $('s-gpu').onchange = async () => {
+    const dev = $('s-gpu').value;
+    const label = $('s-gpu').selectedOptions[0].textContent.split(' · ')[0];
+    cfg.compute_device = dev;
+    $('v-gpu').textContent = label;
+    patchConfig({ compute_device: dev });
+    try {
+      await window.pl.restartDialog({ label });
+      await window.pl.restart();
+    } catch (e) { /* ignore */ }
+  };
+
+  // 开机自启
+  $('c-autostart').onclick = async () => {
+    if (autostartBusy) return;
+    autostartBusy = true;
+    const want = !autostart;
+    setSwitch($('c-autostart'), want);
+    syncStartupDelayLock();
+    try {
+      const res = await window.pl.setAutostart(want);
+      if (!res.ok) {
+        setSwitch($('c-autostart'), autostart);
+        syncStartupDelayLock();
+        $('learn-box').textContent = `开机自启设置失败：${res.reason || '仅安装包模式支持'}`;
+      } else {
+        autostart = !!res.openAtLogin;
+        setSwitch($('c-autostart'), autostart);
+        syncStartupDelayLock();
+      }
+    } finally {
+      autostartBusy = false;
+    }
+  };
+  $('c-autolearn').onchange = () => patchConfig({ auto_learn: $('c-autolearn').checked });
+
+  // 学习与复核
+  $('btn-learn').onclick = () => {
+    if (learnBusy) return;
+    learnBusy = true;
+    $('btn-learn').disabled = true;
+    $('btn-learn').textContent = '学习中…';
+    $('learn-box').textContent = '正在启动样本回放学习…';
+    send({ cmd: 'learn' });
+  };
+  $('btn-apply').onclick = () => {
+    if (!rec) return;
+    patchConfig({ yolo_conf: rec.yolo_conf, min_neighbors: rec.min_neighbors });
+    $('learn-box').textContent += '\n已应用推荐参数并写入 config.json。';
+  };
+  $('btn-review').onclick = () => {
+    $('review-panel').hidden = !$('review-panel').hidden;
+    if (!$('review-panel').hidden) send({ cmd: 'review', action: 'list' });
+  };
+  $('btn-review-close').onclick = () => { $('review-panel').hidden = true; };
+  $('btn-open-samples').onclick = () => window.pl.openDir('samples');
+  $('btn-clear-samples').onclick = async () => {
+    const ok = await window.pl.confirm({ total: sampleTotal });
+    if (ok) send({ cmd: 'clear_samples' });
+  };
+  $('btn-open-log').onclick = () => window.pl.openDir('log');
+  $('btn-about-samples').onclick = () => window.pl.openDir('samples');
+}
+
+function applyTheme(dark) {
+  document.documentElement.classList.toggle('dark', !!dark);
+}
+
+if (window.matchMedia) {
+  applyTheme(window.matchMedia('(prefers-color-scheme: dark)').matches);
+}
+function initBridge() {
+  if (!window.pl || window.__plUiReady) return;
+  window.__plUiReady = true;
+  window.pl.onData(handleMessage);
+  window.pl.onTheme((msg) => applyTheme(msg && msg.dark));
+  window.pl.info().then((info) => applyTheme(info && info.dark)).catch(() => {});
+  bindEvents();
+  send({ cmd: '__ui_ready' });
+}
+window.__plBridgeInit = initBridge;
+if (window.pl) initBridge();

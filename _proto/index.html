@@ -1,0 +1,863 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <title>PresenceLock 产品设计原型 v2</title>
+  <style>
+:root {
+  color-scheme: light;
+  --bg: #f4f6f9;
+  --sidebar: #e8ecf2;
+  --card: #ffffff;
+  --subtle: #f8fafc;
+  --hover: #eef2f7;
+  --nav-hover: #dfe4ec;
+  --nav-active: #ffffff;
+  --border: #e5e7eb;
+  --border-strong: #cbd5e1;
+  --text: #1f2937;
+  --muted: #6b7280;
+  --placeholder: #9ca3af;
+  --blue: #2563eb;
+  --blue-hover: #1d4ed8;
+  --green: #16a34a;
+  --amber: #d97706;
+  --red: #dc2626;
+  --danger-text: #b91c1c;
+  --danger-border: #fecaca;
+  --danger-bg: #fff5f5;
+  --danger-hover: #fee2e2;
+  --blue-soft: #eff6ff;
+  --amber-soft: #fffbeb;
+  --red-soft: #fef2f2;
+  --blue-border: #bfdbfe;
+  --amber-border: #fde68a;
+  --red-border: #fecaca;
+  --kv-border: #eef0f3;
+  --shadow: 0 1px 2px rgba(15, 23, 42, .02);
+  --nav-shadow: 0 1px 2px rgba(0, 0, 0, .04);
+  --switch-off: #cbd5e1;
+  --knob: #ffffff;
+  --bar-bg: #e5e7eb;
+  --frame-bg: #20242c;
+  --scrollbar: #cbd5e1;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #13161b;
+    --sidebar: #1a1e25;
+    --card: #20252e;
+    --subtle: #262c36;
+    --hover: #2c3340;
+    --nav-hover: #282f3a;
+    --nav-active: #2b323e;
+    --border: #343c48;
+    --border-strong: #4a5362;
+    --text: #e6eaf0;
+    --muted: #9aa5b5;
+    --placeholder: #7d8796;
+    --blue: #5b9bff;
+    --blue-hover: #4585f0;
+    --green: #3ddc97;
+    --amber: #fbbf24;
+    --red: #f87171;
+    --danger-text: #fca5a5;
+    --danger-border: rgba(248, 113, 113, .38);
+    --danger-bg: rgba(248, 113, 113, .12);
+    --danger-hover: rgba(248, 113, 113, .22);
+    --blue-soft: rgba(91, 155, 255, .14);
+    --amber-soft: rgba(251, 191, 36, .14);
+    --red-soft: rgba(248, 113, 113, .14);
+    --blue-border: rgba(91, 155, 255, .35);
+    --amber-border: rgba(251, 191, 36, .35);
+    --red-border: rgba(248, 113, 113, .35);
+    --kv-border: #2c3340;
+    --shadow: 0 1px 3px rgba(0, 0, 0, .28);
+    --nav-shadow: 0 1px 2px rgba(0, 0, 0, .25);
+    --switch-off: #4a5362;
+    --knob: #f8fafc;
+    --bar-bg: #343c48;
+    --frame-bg: #12151a;
+    --scrollbar: #4a5362;
+  }
+}
+
+/* 主进程通过 nativeTheme 同步的显式主题（覆盖自动探测，避免首帧闪烁） */
+html.dark {
+  color-scheme: dark;
+  --bg: #13161b;
+  --sidebar: #1a1e25;
+  --card: #20252e;
+  --subtle: #262c36;
+  --hover: #2c3340;
+  --nav-hover: #282f3a;
+  --nav-active: #2b323e;
+  --border: #343c48;
+  --border-strong: #4a5362;
+  --text: #e6eaf0;
+  --muted: #9aa5b5;
+  --placeholder: #7d8796;
+  --blue: #5b9bff;
+  --blue-hover: #4585f0;
+  --green: #3ddc97;
+  --amber: #fbbf24;
+  --red: #f87171;
+  --danger-text: #fca5a5;
+  --danger-border: rgba(248, 113, 113, .38);
+  --danger-bg: rgba(248, 113, 113, .12);
+  --danger-hover: rgba(248, 113, 113, .22);
+  --blue-soft: rgba(91, 155, 255, .14);
+  --amber-soft: rgba(251, 191, 36, .14);
+  --red-soft: rgba(248, 113, 113, .14);
+  --blue-border: rgba(91, 155, 255, .35);
+  --amber-border: rgba(251, 191, 36, .35);
+  --red-border: rgba(248, 113, 113, .35);
+  --kv-border: #2c3340;
+  --shadow: 0 1px 3px rgba(0, 0, 0, .28);
+  --nav-shadow: 0 1px 2px rgba(0, 0, 0, .25);
+  --switch-off: #4a5362;
+  --knob: #f8fafc;
+  --bar-bg: #343c48;
+  --frame-bg: #12151a;
+  --scrollbar: #4a5362;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; overflow: hidden; }
+body {
+  font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--bg);
+  user-select: none;
+}
+#app { display: flex; height: 100vh; }
+
+/* 左侧栏 */
+.sidebar {
+  width: 172px;
+  flex: 0 0 172px;
+  background: var(--sidebar);
+  display: flex;
+  flex-direction: column;
+  padding: 16px 0 0;
+}
+.brand { padding: 0 14px; }
+.brand-name { font-size: 15px; font-weight: 700; letter-spacing: .2px; }
+.master-row { display: flex; align-items: center; justify-content: space-between; margin-top: 14px; }
+.master-label { font-size: 11px; color: var(--muted); }
+.nav { margin-top: 12px; padding: 0 8px; display: flex; flex-direction: column; gap: 3px; }
+.nav-item {
+  border: 0; background: transparent; text-align: left; padding: 8px 10px;
+  border-radius: 6px; font: inherit; font-size: 12px; color: var(--text); cursor: pointer;
+}
+.nav-item:hover { background: var(--nav-hover); }
+.nav-item.active { background: var(--nav-active); color: var(--blue); font-weight: 600; box-shadow: var(--nav-shadow); }
+
+/* 主区域 */
+.main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.banner {
+  margin: 8px 16px 0; padding: 8px 12px; border-radius: 6px;
+  background: var(--amber-soft); color: var(--amber); border: 1px solid var(--amber-border);
+}
+.banner.info { background: var(--blue-soft); color: var(--blue); border-color: var(--blue-border); }
+.banner.error { background: var(--red-soft); color: var(--red); border-color: var(--red-border); }
+.page { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 12px 16px 14px; width: 100%; max-width: 880px; margin: 0 auto; }
+.page[hidden] { display: none; }
+
+/* 卡片 */
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  box-shadow: var(--shadow);
+}
+.card-head { display: flex; align-items: center; justify-content: space-between; }
+.card-title { font-size: 14px; font-weight: 700; }
+.card-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.head-right { display: flex; align-items: center; gap: 8px; }
+.head-label { font-size: 11px; color: var(--muted); }
+.divider { height: 1px; background: var(--border); margin: 10px 0; }
+.divider.thin { margin: 9px 0; }
+
+/* 胶囊开关 */
+.switch {
+  width: 40px; height: 22px; flex: 0 0 40px; padding: 0;
+  border: 0; border-radius: 11px; background: var(--switch-off);
+  position: relative; cursor: pointer; transition: background .18s ease;
+}
+.switch.on { background: var(--blue); }
+.switch .knob {
+  position: absolute; top: 3px; left: 3px; width: 16px; height: 16px;
+  border-radius: 50%; background: var(--knob); box-shadow: 0 1px 2px rgba(0,0,0,.15);
+  transition: transform .18s ease;
+}
+.switch.on .knob { transform: translateX(18px); }
+
+/* 固定区：监视框 + 右侧常用设置；下部滚动区 */
+.fixed-top { flex: 0 0 auto; display: flex; gap: 10px; align-items: stretch; }
+.monitor-card { flex: 0 0 auto; }
+.quick-card { flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; }
+.quick-card .setting-item { padding: 3px 0; }
+.quick-card .divider.thin { margin: 7px 0; }
+.quick-card .checks { gap: 8px 12px; }
+.scroll-area {
+  flex: 1; overflow-y: auto; padding-right: 4px; margin-top: 10px;
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px; align-content: start;
+}
+.scroll-area > .card:last-child { grid-column: 1 / -1; }
+.scroll-area::-webkit-scrollbar { width: 7px; }
+.scroll-area::-webkit-scrollbar-thumb { background: var(--scrollbar); border-radius: 4px; }
+.mon-wrap { display: flex; justify-content: center; }
+.mon { background: var(--subtle); }
+.status-row { display: flex; align-items: baseline; gap: 8px; padding-bottom: 6px; }
+.mode { font-size: 11px; color: var(--muted); }
+.status-main { font-size: 16px; font-weight: 700; color: var(--text); }
+.status-main.green { color: var(--green); }
+.status-main.blue { color: var(--blue); }
+.status-main.amber { color: var(--amber); }
+.status-main.red { color: var(--red); }
+.timing { margin-left: auto; font-size: 11px; color: var(--muted); }
+.bar { height: 5px; background: var(--bar-bg); border-radius: 3px; overflow: hidden; margin-bottom: 8px; }
+.bar-fill { height: 100%; width: 0; background: var(--blue); transition: width .2s linear; }
+.bar-fill.danger { background: var(--red); }
+.frame { width: 400px; height: 300px; background: var(--frame-bg); position: relative; }
+.frame img { width: 400px; height: 300px; display: block; object-fit: fill; }
+.frame-placeholder {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  color: var(--placeholder); font-size: 12px;
+}
+.foot-summary, .foot-metrics { display: flex; align-items: center; justify-content: space-between; padding-top: 6px; font-size: 11px; color: var(--muted); }
+.foot-metrics { gap: 6px; justify-content: stretch; }
+.foot-metrics[hidden], .foot-summary[hidden] { display: none; }
+.metric {
+  flex: 1; background: var(--card); border: 1px solid var(--border); border-radius: 6px;
+  padding: 4px 7px; display: flex; flex-direction: column; gap: 2px;
+}
+.metric-name { font-size: 10px; color: var(--muted); }
+.metric-val { font-size: 11px; color: var(--text); }
+/* 设置项 */
+.setting-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; max-width: 340px; }
+.setting-row label { font-size: 12px; }
+.value { color: var(--blue); font-weight: 600; }
+.hint { font-size: 11px; color: var(--muted); margin-top: 4px; max-width: 340px; }
+.slider {
+  -webkit-appearance: none; appearance: none;
+  display: block; width: 100%; max-width: 340px; height: 4px; margin: 6px auto 2px; border-radius: 2px;
+  background: linear-gradient(to right, var(--blue) 0%, var(--blue) var(--pct, 0%), var(--border-strong) var(--pct, 0%), var(--border-strong) 100%);
+  outline: none; cursor: pointer;
+}
+.slider::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 14px; height: 14px; border-radius: 50%;
+  background: var(--knob); border: 2px solid var(--blue); box-shadow: 0 1px 2px rgba(0,0,0,.12);
+}
+.slider:disabled { opacity: .45; cursor: not-allowed; }
+.setting-item.is-disabled .setting-row label,
+.setting-item.is-disabled .setting-row .value { color: var(--muted); }
+.select {
+  width: 100%; max-width: 340px; padding: 5px 8px; font: inherit; border: 1px solid var(--border);
+  border-radius: 6px; background: var(--card); color: var(--text); outline: none;
+}
+.select option { background: var(--card); color: var(--text); }
+.checks { display: flex; flex-wrap: wrap; gap: 10px 18px; }
+.check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 12px; }
+.check input { accent-color: var(--blue); width: 14px; height: 14px; }
+
+/* 按钮 */
+.btn-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.btn {
+  padding: 5px 12px; font: inherit; font-size: 11px; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--subtle); color: var(--text);
+}
+.btn:hover { background: var(--hover); }
+.btn.primary { background: var(--blue); border-color: var(--blue); color: #ffffff; }
+.btn.primary:hover { background: var(--blue-hover); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn.small { padding: 3px 9px; }
+.btn.danger { color: var(--danger-text); border-color: var(--danger-border); background: var(--danger-bg); }
+.btn.danger:hover { background: var(--danger-hover); }
+.learn-box {
+  margin-top: 10px; padding: 8px 10px; border-radius: 6px;
+  background: var(--subtle); border: 1px solid var(--border);
+  font-size: 11px; color: var(--text); line-height: 1.6; white-space: pre-wrap;
+}
+.review-panel { margin-top: 8px; }
+.review-body { display: flex; gap: 10px; margin-top: 8px; }
+#review-thumb { width: 180px; height: 135px; object-fit: contain; background: var(--frame-bg); border-radius: 6px; }
+.review-list { flex: 1; max-height: 160px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+.review-item {
+  display: flex; align-items: center; gap: 6px; padding: 4px 6px;
+  border: 1px solid var(--border); border-radius: 5px; font-size: 11px;
+}
+.review-item .lbl { margin-left: auto; color: var(--muted); }
+.review-item select { font: inherit; font-size: 10px; border: 1px solid var(--border); border-radius: 4px; background: var(--card); color: var(--text); }
+
+/* 自动处理规则 */
+.input {
+  width: 100%; min-width: 0; padding: 6px 9px; font: inherit; font-size: 11px;
+  border: 1px solid var(--border); border-radius: 6px;
+  background: var(--card); color: var(--text); outline: none;
+}
+.input:focus { border-color: var(--blue); }
+.rule-toolbar { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+.rule-table { border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.rule-table-head, .rule-row {
+  display: grid; grid-template-columns: 24px minmax(0, 1.5fr) 124px 122px 92px;
+  align-items: center; gap: 8px; padding: 6px 9px; font-size: 11px;
+}
+.rule-table-head {
+  background: var(--subtle); border-bottom: 1px solid var(--border);
+  color: var(--muted); font-size: 10px;
+}
+.rule-table-head input[type="checkbox"], .rule-row input[type="checkbox"] {
+  accent-color: var(--blue); width: 14px; height: 14px; margin: 0; cursor: pointer;
+}
+.rule-list { max-height: 210px; overflow-y: auto; }
+.rule-empty { grid-column: 1 / -1; padding: 16px 10px; text-align: center; color: var(--muted); font-size: 11px; }
+.rule-row { border-bottom: 1px solid var(--kv-border); background: var(--card); }
+.rule-row:last-child { border-bottom: none; }
+.rule-row:hover { background: var(--hover); }
+.rule-prog { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rule-ico, .recent-ico {
+  flex: 0 0 22px; width: 22px; height: 22px; border-radius: 5px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 10px; font-weight: 600; background: var(--blue-soft); color: var(--blue);
+}
+.rule-prog-text { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.rule-prog-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.rule-prog-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: var(--muted); }
+.rule-scope-txt { color: var(--muted); font-size: 10px; line-height: 1.4; }
+.rule-act {
+  padding: 3px 6px; font: inherit; font-size: 11px;
+  border: 1px solid var(--border); border-radius: 5px; background: var(--card); color: var(--text);
+}
+.rule-ops { display: flex; gap: 6px; }
+.rule-ops .btn { padding: 2px 7px; font-size: 10px; }
+
+/* 自动处理规则弹窗 */
+.modal-mask {
+  position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center;
+  background: rgba(15, 23, 42, .48);
+}
+.modal-mask[hidden] { display: none; }
+.modal {
+  width: 540px; max-width: 94vw; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--card); color: var(--text); box-shadow: 0 12px 36px rgba(0, 0, 0, .24);
+  overflow: hidden;
+}
+.modal-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 16px; border-bottom: 1px solid var(--border);
+}
+.modal-close {
+  border: none; background: transparent; color: var(--muted);
+  font-size: 18px; line-height: 1; cursor: pointer; padding: 2px 6px;
+}
+.modal-close:hover { color: var(--text); }
+.modal-body { padding: 14px 16px; max-height: 64vh; overflow-y: auto; }
+.modal-field { margin-bottom: 14px; }
+.modal-row { display: flex; gap: 8px; align-items: center; }
+.modal-row .input { flex: 1; }
+.modal-label { font-size: 11px; color: var(--muted); margin-bottom: 6px; }
+.recent-head {
+  display: flex; align-items: center; gap: 10px; margin: 4px 0 6px;
+  font-size: 11px; color: var(--muted);
+}
+.recent-head > span:first-child { margin-right: auto; color: var(--text); }
+.recent-list {
+  max-height: 186px; overflow-y: auto; margin-bottom: 14px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--subtle);
+}
+.recent-item {
+  display: flex; align-items: center; gap: 8px; padding: 6px 9px; cursor: pointer;
+  border-bottom: 1px solid var(--kv-border);
+}
+.recent-item:last-child { border-bottom: none; }
+.recent-item:hover { background: var(--hover); }
+.recent-item.selected { background: var(--blue-soft); }
+.recent-text { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
+.recent-name { font-size: 11px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-path { font-size: 10px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-empty { padding: 14px; text-align: center; font-size: 11px; color: var(--muted); }
+.rule-scope-box.is-disabled { opacity: .45; pointer-events: none; }
+.modal-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 10px 16px; border-top: 1px solid var(--border); background: var(--subtle);
+}
+.modal-foot .hint { margin: 0; color: var(--danger-text); }
+
+/* 关于页 */
+.about-card { max-width: 640px; }
+.kv { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px dashed var(--kv-border); font-size: 11px; }
+.kv span:first-child { color: var(--muted); }
+
+
+.proto-bar { flex: 0 0 auto; margin: 8px 16px 0; padding: 7px 12px; border-radius: 6px; background: var(--blue-soft); border: 1px solid var(--blue-border); color: var(--blue); display: flex; align-items: center; justify-content: space-between; font-size: 11px; }
+.proto-bar strong { font-weight: 700; }
+.sidebar-foot { margin-top: auto; padding: 0 8px 14px; }
+.sidebar-foot .nav-item { color: var(--muted); }
+.page-head { font-size: 13px; font-weight: 700; margin: 2px 0 6px; }
+.wl-toolbar { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+.wl-table { border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.wl-head, .wl-row { display: grid; grid-template-columns: 26px 1fr 56px; align-items: center; gap: 8px; padding: 7px 10px; font-size: 11px; }
+.wl-head { background: var(--subtle); color: var(--muted); border-bottom: 1px solid var(--border); }
+.wl-row { border-bottom: 1px solid var(--kv-border); background: var(--card); }
+.wl-row:last-child { border-bottom: 0; }
+.wl-row:hover { background: var(--hover); }
+.wl-prog { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.wl-ico { width: 24px; height: 24px; border-radius: 5px; flex: 0 0 24px; display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 700; font-size: 11px; }
+.wl-text { min-width: 0; }
+.wl-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wl-path { font-size: 10px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: Consolas, monospace; }
+.wl-empty { padding: 18px 10px; text-align: center; color: var(--muted); font-size: 11px; }
+.recent-item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; cursor: pointer; border-bottom: 1px solid var(--kv-border); }
+.recent-item:last-child { border-bottom: 0; }
+.recent-item:hover { background: var(--hover); }
+.recent-item .txt { min-width: 0; }
+.recent-item .nm { font-size: 11px; font-weight: 600; }
+.recent-item .pt { font-size: 10px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+</style>
+</head>
+<body>
+<div id="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-name">PresenceLock</div>
+      <div class="master-row">
+        <span class="master-label">启用 PresenceLock</span>
+        <button class="switch" id="master-switch" type="button" aria-label="存在检测总开关"><span class="knob"></span></button>
+      </div>
+    </div>
+    <nav class="nav">
+      <button class="nav-item active" data-page="console" type="button">控制台</button>
+      <button class="nav-item" data-page="game" type="button">游戏模式</button>
+      <button class="nav-item" data-page="samples" type="button">样本学习</button>
+    </nav>
+    <div class="sidebar-foot">
+      <button class="nav-item" data-page="about" type="button">关于</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="proto-bar"><span><strong>产品设计原型 v2</strong> · 仅用于确认方案，未改动正式程序</span><span>控制台布局保持原样，仅移走「游戏模式」与「漏检留样与学习」</span></div>
+    <div class="banner" id="banner" hidden></div>
+
+    <section class="page" id="page-console">
+      <!-- 固定区：监视框 -->
+      <div class="fixed-top">
+        <div class="card monitor-card">
+          <div class="card-head">
+            <div class="card-title">监视</div>
+            <div class="head-right">
+              <span class="head-label">实时调试</span>
+              <button class="switch" id="debug-switch" type="button" aria-label="实时调试开关"><span class="knob"></span></button>
+            </div>
+          </div>
+          <div class="divider"></div>
+          <div class="mon-wrap">
+            <div class="mon" style="width:400px">
+              <div class="status-row">
+                <span class="mode" id="mode-lbl">监控中</span>
+                <span class="status-main" id="main-status">正在连接摄像头…</span>
+                <span class="timing" id="timing-lbl">1s 采样 · 无标注</span>
+              </div>
+              <div class="bar"><div class="bar-fill" id="bar-fill"></div></div>
+              <div class="frame" id="frame-box">
+                <img id="frame-img" alt="监视画面" hidden />
+                <div class="frame-placeholder" id="frame-placeholder">正在连接摄像头…</div>
+              </div>
+              <div class="foot-summary" id="foot-summary">
+                <span id="foot-cam">摄像头 #3 · 1s 采样</span>
+                <span id="foot-count">0s / 30s</span>
+              </div>
+              <div class="foot-metrics" id="foot-metrics" hidden>
+                <div class="metric"><span class="metric-name">YOLO</span><span class="metric-val" id="m-yolo">-</span></div>
+                <div class="metric"><span class="metric-name">人脸</span><span class="metric-val" id="m-haar">-</span></div>
+                <div class="metric"><span class="metric-name">HOG</span><span class="metric-val" id="m-hog">-</span></div>
+                <div class="metric" id="metric-ir" hidden><span class="metric-name">IR</span><span class="metric-val" id="m-ir">-</span></div>
+                <div class="metric"><span class="metric-name">倒计时</span><span class="metric-val" id="m-count">-</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card quick-card">
+          <div class="card-head">
+            <div class="card-title">存在检测</div>
+            <div class="head-right">
+              <span class="head-label">观察模式</span>
+              <button class="switch" id="obs-switch" type="button" aria-label="观察模式"><span class="knob"></span></button>
+            </div>
+          </div>
+          <div class="divider"></div>
+          <div class="setting-item">
+            <div class="setting-row"><label for="s-timeout">无人锁屏阈值</label><span class="value" id="v-timeout">30s</span></div>
+            <input class="slider" id="s-timeout" type="range" min="5" max="300" step="5" value="30" />
+          </div>
+          <div class="divider thin"></div>
+          <div class="setting-item">
+            <div class="setting-row"><label for="s-conf">YOLO 置信度</label><span class="value" id="v-conf">0.50</span></div>
+            <input class="slider" id="s-conf" type="range" min="0.20" max="0.80" step="0.05" value="0.50" />
+          </div>
+          <div class="divider thin"></div>
+          <div class="setting-item">
+            <div class="setting-row"><label for="s-nb">人脸严格度</label><span class="value" id="v-nb">3</span></div>
+            <input class="slider" id="s-nb" type="range" min="1" max="6" step="1" value="3" />
+          </div>
+          <div class="divider thin"></div>
+          <div class="setting-item">
+            <div class="setting-row"><span>全速模式</span><button class="switch" id="fs-switch" type="button" aria-label="全速模式"><span class="knob"></span></button></div>
+          </div>
+          <div class="divider thin"></div>
+          <div class="setting-item" id="interval-item">
+            <div class="setting-row"><label for="s-interval">监控采样间隔</label><span class="value" id="v-interval">1.0s</span></div>
+            <input class="slider" id="s-interval" type="range" min="0.1" max="5" step="0.1" value="1.0" />
+          </div>
+          <div class="divider thin"></div>
+          <div class="setting-item">
+            <div class="setting-row"><label for="s-dim">锁屏前暗屏时长</label><span class="value" id="v-dim">3s</span></div>
+            <input class="slider" id="s-dim" type="range" min="1" max="15" step="1" value="3" />
+          </div>
+          <div class="divider thin"></div>
+          <div class="setting-item checks">
+            <label class="check"><input type="checkbox" id="d-face" /><span id="face-model-lbl">YuNet 人脸</span></label>
+            <label class="check"><input type="checkbox" id="d-profile" /><span>人脸候选</span></label>
+            <label class="check"><input type="checkbox" id="d-upper" /><span>上半身</span></label>
+            <label class="check"><input type="checkbox" id="d-body" /><span>HOG 人体</span></label>
+          </div>
+        </div>
+      </div>
+
+      <!-- 滚动区：设置卡片 -->
+      <div class="scroll-area">
+        <div class="card">
+          <div class="setting-item">
+            <div class="setting-row"><label for="s-camera">摄像头设备</label></div>
+            <select class="select" id="s-camera"></select>
+          </div>
+          <div class="setting-item" id="ir-row" hidden>
+            <div class="divider thin"></div>
+            <div class="setting-row"><span>启用 IR 提升识别准确度</span><button class="switch" id="c-use-ir" type="button" aria-label="启用 IR 提升识别准确度"><span class="knob"></span></button></div>
+          </div>
+        </div>
+
+        <div class="card" id="preset-row">
+          <div class="setting-item">
+            <div class="setting-row"><label for="s-preset">检测组合</label><span class="value" id="v-preset">高召回</span></div>
+            <select class="select" id="s-preset">
+              <option value="balanced">均衡 · 防误锁屏</option>
+              <option value="face_enhanced">人脸增强 · SCRFD</option>
+              <option value="pose_guard">姿态兜底 · 骨架确认</option>
+              <option value="high_recall" selected>高召回 · 全增强</option>
+            </select>
+            <div class="hint" id="preset-hint">YOLO + SCRFD + 姿态骨架 · 抗背身 / 侧脸，召回最高</div>
+          </div>
+        </div>
+
+        <div class="card" id="gpu-row">
+          <div class="setting-item">
+            <div class="setting-row"><label for="s-gpu">推理设备</label><span class="value" id="v-gpu">独显</span></div>
+            <select class="select" id="s-gpu">
+              <option value="auto">自动（系统默认）</option>
+              <option value="dgpu" selected>独显 · NVIDIA GeForce RTX</option>
+              <option value="cpu">CPU 处理器</option>
+            </select>
+            <div class="hint">切换设备会加载对应模型，需重启程序生效</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="setting-item">
+            <div class="setting-row"><span>开机自启动</span><button class="switch" id="c-autostart" type="button" aria-label="开机自启动"><span class="knob"></span></button></div>
+          </div>
+          <div class="divider thin"></div>
+          <div class="setting-item" id="startup-delay-item">
+            <div class="setting-row"><label for="s-startup-delay">开机延迟启动</label><span class="value" id="v-startup-delay">不延迟</span></div>
+            <input class="slider" id="s-startup-delay" type="range" min="0" max="300" step="10" value="0" />
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="setting-item">
+            <div class="setting-row"><label for="s-input-window">键鼠活动宽限时长</label><span class="value" id="v-input-window">2s</span></div>
+            <input class="slider" id="s-input-window" type="range" min="0.5" max="10" step="0.5" value="2" />
+            <div class="hint">最近 N 秒内有键鼠动作即视为有人，重置无人倒计时</div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <section class="page" id="page-game" hidden>
+      <div class="page-head">游戏模式</div>
+      <div class="card">
+        <div class="setting-item">
+          <div class="setting-row"><label for="s-game-mode">游戏模式</label><span class="value" id="v-game-mode">自动识别</span></div>
+          <select class="select" id="s-game-mode">
+            <option value="auto">自动识别游戏（推荐）</option>
+            <option value="always">强制开启（暂停检测）</option>
+            <option value="off">关闭</option>
+          </select>
+          <div class="hint">自动识别 Steam/Epic/WeGame 等平台游戏与主流游戏进程，识别到后自动加入下方程序清单；也可手动添加任意程序。托盘右键可一键记住当前程序</div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <div class="card-title">程序清单</div>
+            <div class="card-sub" id="v-rule-count">0 个程序</div>
+          </div>
+          <button class="btn primary" id="btn-rule-add" type="button">添加程序</button>
+        </div>
+        <div class="divider thin"></div>
+        <div class="wl-toolbar">
+          <button class="btn" id="btn-rule-fg" type="button">记住当前程序</button>
+          <button class="btn danger" id="btn-rule-del-sel" type="button" disabled>删除所选</button>
+        </div>
+        <div class="wl-table">
+          <div class="wl-head"><input type="checkbox" id="rule-select-all" aria-label="全选" /><span>程序</span><span>操作</span></div>
+          <div id="rule-list"></div>
+        </div>
+        <div class="hint" id="rule-tip" hidden></div>
+        <div class="hint">清单中的程序运行时，暂停推理并释放摄像头、冻结锁屏计时。</div>
+      </div>
+    </section>
+
+    <section class="page" id="page-samples" hidden>
+      <div class="page-head">样本学习</div>
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <div class="card-title">漏检留样与学习</div>
+            <div class="card-sub" id="sample-stat">已留样 0 组</div>
+          </div>
+          <button class="switch" id="samples-switch" type="button" aria-label="漏检留样"><span class="knob"></span></button>
+        </div>
+        <div class="divider"></div>
+        <div class="setting-item">
+          <div class="btn-row">
+            <button class="btn primary" id="btn-learn" type="button">开始学习</button>
+            <button class="btn" id="btn-apply" type="button" disabled>应用推荐</button>
+            <button class="btn" id="btn-review" type="button">复核样本</button>
+            <button class="btn" id="btn-open-samples" type="button">打开目录</button>
+            <button class="btn danger" id="btn-clear-samples" type="button">清除留样</button>
+          </div>
+          <div class="learn-box" id="learn-box">回放留样原图校准 YOLO 置信度与人脸严格度，不重新训练模型。</div>
+          <label class="check" style="margin-top:10px"><input type="checkbox" id="c-autolearn" /><span>每新增 10 组留样自动后台学习</span></label>
+        </div>
+        <div class="divider thin"></div>
+        <div class="setting-item">
+          <div class="setting-row"><label for="s-window">留样真值窗口</label><span class="value" id="v-window">2s</span></div>
+          <input class="slider" id="s-window" type="range" min="1" max="10" step="1" value="2" />
+          <div class="hint">最近 N 秒内有键鼠动作却判无人时，保存为学习样本</div>
+        </div>
+        <div class="review-panel" id="review-panel" hidden>
+          <div class="divider thin"></div>
+          <div class="setting-row"><strong>复核留样</strong><button class="btn small" id="btn-review-close" type="button">收起</button></div>
+          <div class="review-body">
+            <img id="review-thumb" alt="留样预览" hidden />
+            <div class="review-list" id="review-list"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="page" id="page-about" hidden>
+      <div class="card about-card">
+        <div class="card-title">关于 PresenceLock</div>
+        <div class="card-sub">摄像头存在检测 · 持续无人自动锁屏</div>
+        <div class="divider"></div>
+        <div class="kv"><span>版本</span><span id="about-version">1.0.0 · Electron</span></div>
+        <div class="kv"><span>判定规则</span><span>YOLOv8 + 人脸 / 姿态双通道确认（AND）</span></div>
+        <div class="kv"><span>模型</span><span id="about-model">models/yolov8n.onnx</span></div>
+        <div class="kv"><span>配置文件</span><span id="about-config">程序目录/config.json</span></div>
+        <div class="kv"><span>日志文件</span><span id="about-log">样本目录\presence_lock.log</span></div>
+        <div class="kv"><span>样本目录</span><span id="about-samples">自动选择</span></div>
+        <div class="divider"></div>
+        <div class="btn-row">
+          <button class="btn" id="btn-open-log" type="button">打开日志目录</button>
+          <button class="btn" id="btn-about-samples" type="button">打开样本目录</button>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="modal-mask" id="rule-modal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="rule-modal-title">
+    <div class="modal-head">
+      <div class="card-title" id="rule-modal-title">添加程序</div>
+      <button class="modal-close" id="btn-rule-close" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="modal-field">
+        <div class="modal-row">
+          <input class="input" id="rule-match" type="text" placeholder="输入程序路径，如 D:/Games/mygame/mygame.exe" spellcheck="false" />
+          <button class="btn primary" id="btn-rule-browse" type="button">选择程序</button>
+        </div>
+      </div>
+      <div class="recent-head">
+        <span>最近运行的程序</span>
+        <label class="check"><input type="checkbox" id="rule-hide-system" checked /><span>隐藏系统程序</span></label>
+        <button class="btn small" id="btn-rule-refresh" type="button">刷新</button>
+      </div>
+      <div class="recent-list" id="rule-recent-list"></div>
+    </div>
+    <div class="modal-foot">
+      <span class="hint" id="rule-modal-tip"></span>
+      <div class="btn-row">
+        <button class="btn primary" id="btn-rule-save" type="button">添加</button>
+        <button class="btn" id="btn-rule-cancel" type="button">取消</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+const RECENT = [
+  { name: 'mygame', exe: 'mygame.exe', path: 'D:\\Games\\mygame\\mygame.exe', sys: false },
+  { name: 'Code', exe: 'Code.exe', path: 'C:\\Users\\buzhi\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe', sys: false },
+  { name: 'msedge', exe: 'msedge.exe', path: 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', sys: false },
+  { name: 'WeChatAppEx', exe: 'WeChatAppEx.exe', path: 'C:\\Users\\buzhi\\AppData\\Roaming\\Tencent\\WeChat\\XPlugin\\WeChatAppEx.exe', sys: false },
+  { name: 'explorer', exe: 'explorer.exe', path: 'C:\\Windows\\explorer.exe', sys: true },
+  { name: 'NVDisplay.Container', exe: 'NVDisplay.Container.exe', path: 'C:\\Windows\\System32\\DriverStore\\NVDisplay.Container.exe', sys: true }
+];
+let rules = [
+  { match: 'D:\\Games\\mygame\\mygame.exe' },
+  { match: 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Counter-Strike Global Offensive\\game\\bin\\win64\\cs2.exe' }
+];
+
+function go(page) {
+  document.querySelectorAll('.nav-item[data-page]').forEach(b => b.classList.toggle('active', b.dataset.page === page));
+  document.querySelectorAll('.page').forEach(p => p.hidden = p.id !== 'page-' + page);
+}
+document.querySelectorAll('.nav-item[data-page]').forEach(b => b.onclick = () => go(b.dataset.page));
+
+document.querySelectorAll('.switch').forEach(b => b.onclick = () => b.classList.toggle('on'));
+document.querySelectorAll('.slider').forEach(s => s.oninput = () => {
+  const v = s.parentElement.querySelector('.value');
+  if (v) v.textContent = s.value + 's';
+});
+$('s-game-mode').onchange = () => { $('v-game-mode').textContent = $('s-game-mode').selectedOptions[0].text; };
+$('s-gpu').onchange = () => { $('v-gpu').textContent = $('s-gpu').selectedOptions[0].text.split(' · ')[0]; };
+const PRESET_HINTS = {
+  balanced: 'YOLO + YuNet 双通道 AND · 误报低、CPU 占用最低',
+  face_enhanced: 'YOLO + SCRFD 双通道 AND · 侧脸 / 小脸 / 遮挡更准',
+  pose_guard: 'YOLO + YuNet + 姿态骨架 · 背身 / 半遮挡时用人骨架确认',
+  high_recall: 'YOLO + SCRFD + 姿态骨架 · 抗背身 / 侧脸，召回最高'
+};
+$('s-preset').onchange = () => {
+  const o = $('s-preset').selectedOptions[0];
+  $('v-preset').textContent = o.text.split(' · ')[0];
+  $('preset-hint').textContent = PRESET_HINTS[o.value];
+};
+
+function color(name) {
+  let h = 0;
+  for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return 'hsl(' + h + ',58%,48%)';
+}
+function shortName(path) {
+  const parts = path.split('\\');
+  return (parts[parts.length - 1] || path).replace(/\.exe$/i, '');
+}
+function tip(text) {
+  const el = $('rule-tip');
+  el.textContent = text;
+  el.hidden = !text;
+  if (text) setTimeout(() => { el.hidden = true; }, 4000);
+}
+function renderRules() {
+  $('v-rule-count').textContent = rules.length + ' 个程序';
+  const box = $('rule-list');
+  box.innerHTML = '';
+  if (!rules.length) {
+    box.innerHTML = '<div class="wl-empty">暂无程序，点右上角「添加程序」</div>';
+    updateDel(); return;
+  }
+  rules.forEach((r, i) => {
+    const row = document.createElement('div');
+    row.className = 'wl-row';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox'; cb.dataset.idx = i; cb.onchange = updateDel;
+    const name = shortName(r.match);
+    const prog = document.createElement('div');
+    prog.className = 'wl-prog';
+    prog.innerHTML = '<div class="wl-ico"></div><div class="wl-text"><div class="wl-name"></div><div class="wl-path"></div></div>';
+    prog.querySelector('.wl-ico').style.background = color(name);
+    prog.querySelector('.wl-ico').textContent = name.charAt(0).toUpperCase();
+    prog.querySelector('.wl-name').textContent = name + '.exe';
+    prog.querySelector('.wl-path').textContent = r.match;
+    prog.querySelector('.wl-path').title = r.match;
+    const del = document.createElement('button');
+    del.className = 'btn small danger'; del.type = 'button'; del.textContent = '删除';
+    del.onclick = () => { rules.splice(i, 1); renderRules(); };
+    row.append(cb, prog, del);
+    box.appendChild(row);
+  });
+  $('rule-select-all').checked = false;
+  updateDel();
+}
+function updateDel() {
+  const n = document.querySelectorAll('#rule-list input[type=checkbox]:checked').length;
+  $('btn-rule-del-sel').disabled = !n;
+  $('btn-rule-del-sel').textContent = n ? '删除所选 (' + n + ')' : '删除所选';
+}
+$('rule-select-all').onchange = () => {
+  document.querySelectorAll('#rule-list input[type=checkbox]').forEach(c => c.checked = $('rule-select-all').checked);
+  updateDel();
+};
+$('btn-rule-del-sel').onclick = () => {
+  rules = rules.filter((_, i) => !document.querySelector('#rule-list input[data-idx="' + i + '"]')?.checked);
+  renderRules();
+};
+function renderRecent() {
+  const box = $('rule-recent-list');
+  box.innerHTML = '';
+  RECENT.filter(r => !$('rule-hide-system').checked || !r.sys).forEach(r => {
+    const it = document.createElement('div');
+    it.className = 'recent-item';
+    it.innerHTML = '<div class="wl-ico"></div><div class="txt"><div class="nm"></div><div class="pt"></div></div>';
+    it.querySelector('.wl-ico').style.background = color(r.name);
+    it.querySelector('.wl-ico').textContent = r.name.charAt(0).toUpperCase();
+    it.querySelector('.nm').textContent = r.exe;
+    it.querySelector('.pt').textContent = r.path;
+    it.onclick = () => { $('rule-match').value = r.path; };
+    it.ondblclick = () => addRule(r.path);
+    box.appendChild(it);
+  });
+}
+function addRule(path) {
+  path = (path || '').trim();
+  if (!path) { $('rule-match').focus(); return; }
+  if (!rules.some(r => r.match.toLowerCase() === path.toLowerCase())) rules.push({ match: path });
+  renderRules();
+  closeModal();
+  tip('已添加：' + shortName(path) + '，运行时暂停检测');
+}
+function openModal() { $('rule-modal').hidden = false; $('rule-match').value = ''; $('rule-modal-tip').textContent = ''; renderRecent(); }
+function closeModal() { $('rule-modal').hidden = true; }
+$('btn-rule-add').onclick = openModal;
+$('btn-rule-close').onclick = closeModal;
+$('btn-rule-cancel').onclick = closeModal;
+$('btn-rule-save').onclick = () => addRule($('rule-match').value);
+$('rule-match').onkeydown = (e) => { if (e.key === 'Enter') addRule($('rule-match').value); };
+$('btn-rule-browse').onclick = () => { $('rule-match').value = 'D:\\Games\\newgame\\newgame.exe'; };
+$('btn-rule-refresh').onclick = renderRecent;
+$('rule-hide-system').onchange = renderRecent;
+$('btn-rule-fg').onclick = () => addRule('C:\\Program Files\\App\\current.exe');
+$('btn-learn').onclick = () => { $('learn-box').textContent = '原型示意：回放留样原图校准 YOLO 置信度与人脸严格度。'; };
+$('btn-clear-samples').onclick = () => { $('sample-stat').textContent = '已留样 0 组'; $('learn-box').textContent = '已清除留样（原型示意）。'; };
+renderRules();
+
+</script>
+</body>
+</html>

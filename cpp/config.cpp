@@ -1,0 +1,734 @@
+#include "config.h"
+#include <cwctype>
+#include <dshow.h>
+#include <setupapi.h>
+#include <initguid.h>
+#include <devguid.h>
+#include <tlhelp32.h>
+#pragma comment(lib, "strmiids.lib")
+#pragma comment(lib, "setupapi.lib")
+#pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "oleaut32.lib")
+
+namespace pl {
+
+namespace {
+json default_config() {
+  return json{
+      {"camera", "3"},
+      {"timeout", 30.0},
+      {"interval", nullptr},
+      {"yolo_conf", 0.5},
+      {"min_neighbors", 3},
+      {"detectors", {{"YOLO", true}, {"FACE", true}, {"PROFILE", true},
+                     {"UPPER", true}, {"BODY", false}, {"POSE", false}}},
+      {"model_preset", "balanced"},
+      {"face_model", "yunet"},
+      {"inspect", false},
+      {"no_preview", false},
+      {"dry_run", false},
+      {"debug", false},
+      {"input_window", 2.0},
+      {"sample_truth_window", 2.0},
+      {"samples", true},
+      {"sample_dir", ""},
+      {"enabled", true},
+      {"autostart", false},
+      {"autostart_delay", false},
+      {"startup_delay", 0},
+      {"use_ir", false},
+      {"auto_learn", false},
+      {"auto_learn_every", 10},
+      {"efficiency_mode", true},
+      {"gpu_pref", 0},
+      {"compute_device", "auto"},
+      {"installed_models", json::array()},
+      {"model_paths", json::object()},
+      {"dim_seconds", 3.0},
+      {"full_speed", false},
+      {"game_mode", "auto"},
+      {"process_rules", json::array()},
+  };
+}
+
+double num(const json& j, const char* k, double def) {
+  if (!j.contains(k) || j[k].is_null()) return def;
+  try { return j[k].get<double>(); } catch (...) { return def; }
+}
+int integer(const json& j, const char* k, int def) {
+  if (!j.contains(k) || j[k].is_null()) return def;
+  try { return j[k].get<int>(); } catch (...) { return def; }
+}
+bool boolean(const json& j, const char* k, bool def) {
+  if (!j.contains(k) || j[k].is_null()) return def;
+  try { return j[k].get<bool>(); } catch (...) { return def; }
+}
+std::string text(const json& j, const char* k, const std::string& def = "") {
+  if (!j.contains(k) || j[k].is_null()) return def;
+  try { return j[k].get<std::string>(); } catch (...) { return def; }
+}
+
+bool directory_writable(const std::string& dir) {
+  std::error_code ec;
+  fs::create_directories(fs::u8path(dir), ec);
+  if (ec) return false;
+  auto probe = join_path(dir, ".pl_write_test");
+  std::ofstream f(fs::u8path(probe), std::ios::binary);
+  if (!f) return false;
+  f << "ok";
+  f.close();
+  fs::remove(fs::u8path(probe), ec);
+  return true;
+}
+
+std::string root_of(const std::string& p) {
+  std::wstring w = to_wide(p);
+  wchar_t buf[MAX_PATH]{};
+  if (GetVolumePathNameW(w.c_str(), buf, MAX_PATH)) return to_utf8(buf);
+  return {};
+}
+
+}  // namespace
+
+std::string app_dir() {
+  static std::string dir = [] {
+    wchar_t buf[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, buf, MAX_PATH);
+    std::wstring p(buf);
+    auto pos = p.find_last_of(L"\\/");
+    return to_utf8(pos == std::wstring::npos ? L"." : p.substr(0, pos));
+  }();
+  return dir;
+}
+
+std::string config_path() {
+  auto p = join_path(app_dir(), "resources\\backend\\config.json");
+  if (file_exists(p)) return p;
+  auto alt = join_path(app_dir(), "config.json");
+  if (file_exists(alt)) return alt;
+  auto dir = dirname_of(p);
+  std::error_code ec;
+  fs::create_directories(fs::u8path(dir), ec);
+  return p;
+}
+
+bool is_external_or_removable(const std::string& path) {
+  auto root = root_of(path);
+  if (root.size() < 2 || root[1] != ':') return true;
+  int drive = toupper((unsigned char)root[0]) - 'A';
+  UINT type = GetDriveTypeW(to_wide(root).c_str());
+  if (type == DRIVE_REMOVABLE || type == DRIVE_CDROM || type == DRIVE_NO_ROOT_DIR) return true;
+  // USB / 移动硬盘即使被识别为 DRIVE_FIXED，也通过 Storage 属性查询判断总线
+  HANDLE h = CreateFileW(to_wide(root + "\\").c_str(), 0,
+                         FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                         OPEN_EXISTING, 0, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return false;
+  struct STORAGE_PROPERTY_QUERY {
+    DWORD PropertyId;
+    DWORD QueryType;
+    BYTE AdditionalParameters[1];
+  } query{};
+  query.PropertyId = 7;  // StorageDeviceProperty
+  query.QueryType = 0;   // PropertyStandardQuery
+  struct STORAGE_DEVICE_DESCRIPTOR {
+    DWORD Version; DWORD Size; BYTE DeviceType; BYTE DeviceTypeModifier;
+    BOOLEAN RemovableMedia; BOOLEAN CommandQueueing;
+    DWORD VendorIdOffset; DWORD ProductIdOffset; DWORD ProductRevisionOffset;
+    DWORD SerialNumberOffset; BYTE BusType; DWORD RawPropertiesLength;
+    BYTE RawDeviceProperties[1];
+  } desc{};
+  DWORD got = 0;
+  BOOL ok = DeviceIoControl(h, 0x002E4000 /*IOCTL_STORAGE_QUERY_PROPERTY*/,
+                            &query, sizeof(query), &desc, sizeof(desc), &got, nullptr);
+  CloseHandle(h);
+  if (!ok) return false;
+  // BusType: 7=USB, 11=SATA, 12=SVN, 17=NVMe, 0=Unknown
+  return desc.BusType == 7;
+}
+
+std::string default_sample_dir() {
+  char* env = nullptr;
+  _dupenv_s(&env, nullptr, "USERPROFILE");
+  std::string home = env ? env : "C:\\Users\\admin";
+  if (env) free(env);
+  std::vector<std::string> candidates = {
+      "E:/presence_lock_samples",
+      "D:/presence_lock_samples",
+      join_path(home, "presence_lock_samples"),
+  };
+  for (auto& c : candidates) {
+    if (!is_external_or_removable(c) && directory_writable(c)) return c;
+  }
+  return join_path(home, "presence_lock_samples");
+}
+
+bool sample_dir_usable(const std::string& p) {
+  if (p.empty()) return false;
+  if (is_external_or_removable(p)) return false;
+  return directory_writable(p);
+}
+
+std::string Config::camera() const { return text(data, "camera", "3"); }
+std::string Config::compute_device() const {
+  auto d = to_lower(text(data, "compute_device", "auto"));
+  if (d == "dgpu" || d == "igpu" || d == "cpu" || d == "auto") return d;
+  return "auto";
+}
+
+std::string Config::model_preset() const {
+  return to_lower(text(data, "model_preset", "balanced"));
+}
+
+std::string Config::face_model() const {
+  auto f = to_lower(text(data, "face_model", "yunet"));
+  return (f == "scrfd") ? "scrfd" : "yunet";
+}
+bool Config::enabled() const { return boolean(data, "enabled", true); }
+bool Config::inspect() const { return boolean(data, "inspect", false); }
+bool Config::use_ir() const { return boolean(data, "use_ir", false); }
+bool Config::samples() const { return boolean(data, "samples", true); }
+bool Config::efficiency_mode() const { return boolean(data, "efficiency_mode", true); }
+bool Config::full_speed() const { return boolean(data, "full_speed", false); }
+std::string Config::game_mode() const {
+  auto m = to_lower(text(data, "game_mode", "auto"));
+  if (m == "always" || m == "off") return m;
+  return "auto";
+}
+bool Config::autostart() const { return boolean(data, "autostart", false); }
+bool Config::autostart_delay() const { return boolean(data, "autostart_delay", false); }
+bool Config::auto_learn() const { return boolean(data, "auto_learn", false); }
+double Config::timeout() const { return std::max(1.0, num(data, "timeout", 30.0)); }
+double Config::interval() const {
+  if (!data.contains("interval") || data["interval"].is_null()) return 1.0;
+  return std::max(0.0, num(data, "interval", 1.0));
+}
+double Config::yolo_conf() const { return std::max(0.1, std::min(0.95, num(data, "yolo_conf", 0.5))); }
+double Config::dim_seconds() const { return std::max(1.0, std::min(15.0, num(data, "dim_seconds", 3.0))); }
+double Config::input_window() const { return std::max(0.0, num(data, "input_window", 2.0)); }
+double Config::sample_truth_window() const {
+  return std::max(0.0, num(data, "sample_truth_window", input_window()));
+}
+int Config::min_neighbors() const { return std::max(1, std::min(8, integer(data, "min_neighbors", 3))); }
+int Config::startup_delay() const { return std::max(0, std::min(300, integer(data, "startup_delay", 0))); }
+int Config::auto_learn_every() const { return std::max(1, integer(data, "auto_learn_every", 10)); }
+bool Config::detector_enabled(const std::string& key) const {
+  if (!data.contains("detectors") || !data["detectors"].is_object()) return false;
+  return boolean(data["detectors"], key.c_str(), false);
+}
+
+std::vector<std::string> Config::installed_models() const {
+  std::vector<std::string> out;
+  if (!data.contains("installed_models") || !data["installed_models"].is_array()) return out;
+  for (auto& v : data["installed_models"]) {
+    if (v.is_string()) out.push_back(v.get<std::string>());
+  }
+  return out;
+}
+
+std::string Config::model_path_for(const std::string& dev) const {
+  std::string rel;
+  if (data.contains("model_paths") && data["model_paths"].is_object()) {
+    auto& mp = data["model_paths"];
+    if (mp.contains(dev) && mp[dev].is_string()) rel = mp[dev].get<std::string>();
+    if (rel.empty()) {
+      auto installed = installed_models();
+      if (!installed.empty() && mp.contains(installed[0]) && mp[installed[0]].is_string())
+        rel = mp[installed[0]].get<std::string>();
+    }
+  }
+  std::vector<std::string> bases = {
+      join_path(pl::app_dir(), "resources\\backend"),
+      pl::app_dir(),
+  };
+  auto try_rel = [&](const std::string& r) -> std::string {
+    if (r.empty()) return {};
+    if (r.size() > 1 && r[1] == ':') return file_exists(r) ? r : "";
+    for (auto& base : bases) {
+      auto full = join_path(base, r);
+      if (file_exists(full)) return full;
+    }
+    return {};
+  };
+  if (!rel.empty()) {
+    auto found = try_rel(rel);
+    if (!found.empty()) return found;
+  }
+  for (auto& base : bases) {
+    auto f = join_path(base, "models\\yolov8n.onnx");
+    if (file_exists(f)) return f;
+  }
+  return join_path(bases[0], "models\\yolov8n.onnx");
+}
+
+Config Config::load() {
+  Config c;
+  c.path = config_path();
+  c.data = default_config();
+  if (file_exists(c.path)) {
+    try {
+      std::ifstream f(fs::u8path(c.path));
+      json raw;
+      f >> raw;
+      if (raw.is_object()) {
+        for (auto it = raw.begin(); it != raw.end(); ++it) {
+          if (it.key() == "detectors" && it.value().is_object()) {
+            for (auto d = it.value().begin(); d != it.value().end(); ++d) {
+              if (c.data["detectors"].contains(d.key()) && d.value().is_boolean())
+                c.data["detectors"][d.key()] = d.value().get<bool>();
+            }
+          } else if (c.data.contains(it.key())) {
+            c.data[it.key()] = it.value();
+          }
+        }
+        // 旧版 gpu_pref 迁移
+        if (!raw.contains("compute_device") && raw.contains("gpu_pref")) {
+          int pref = integer(raw, "gpu_pref", 0);
+          if (pref == 1) c.data["compute_device"] = "igpu";
+          else if (pref == 2) c.data["compute_device"] = "dgpu";
+        }
+        std::string cd = to_lower(text(c.data, "compute_device", "auto"));
+        if (cd != "auto" && cd != "dgpu" && cd != "igpu" && cd != "cpu") {
+          int pref = integer(raw, "gpu_pref", 0);
+          c.data["compute_device"] = pref == 1 ? "igpu" : (pref == 2 ? "dgpu" : "auto");
+        }
+      }
+    } catch (...) {
+      log_warn("读取 config.json 失败，改用默认配置");
+    }
+  }
+  auto sd = trim(text(c.data, "sample_dir", ""));
+  if (!sample_dir_usable(sd)) {
+    c.data["sample_dir"] = default_sample_dir();
+    c.save();
+  }
+  c.sample_dir = text(c.data, "sample_dir");
+  std::error_code ec;
+  fs::create_directories(fs::u8path(c.sample_dir), ec);
+  c.log_path = join_path(c.sample_dir, "presence_lock.log");
+  return c;
+}
+
+bool Config::save() {
+  try {
+    auto tmp = path + ".tmp";
+    {
+      std::ofstream f(fs::u8path(tmp), std::ios::binary);
+      f << data.dump(2);
+    }
+    std::error_code ec;
+    fs::rename(fs::u8path(tmp), fs::u8path(path), ec);
+    if (ec) {
+      fs::remove(fs::u8path(path), ec);
+      fs::rename(fs::u8path(tmp), fs::u8path(path), ec);
+    }
+    return true;
+  } catch (...) {
+    return false;
+  }
+}
+
+void Config::merge(const json& patch) {
+  if (!patch.is_object()) return;
+  for (auto it = patch.begin(); it != patch.end(); ++it) {
+    if (it.key() == "detectors" && it.value().is_object() && data["detectors"].is_object()) {
+      for (auto d = it.value().begin(); d != it.value().end(); ++d)
+        if (data["detectors"].contains(d.key())) data["detectors"][d.key()] = d.value();
+    } else if (data.contains(it.key())) {
+      data[it.key()] = it.value();
+    }
+  }
+}
+
+// ---------------------------------------------------------------- 摄像头枚举
+std::vector<std::pair<int, std::string>> list_camera_devices() {
+  std::vector<std::pair<int, std::string>> out;
+  ICreateDevEnum* dev_enum = nullptr;
+  if (FAILED(CoCreateInstance(CLSID_SystemDeviceEnum, nullptr, CLSCTX_INPROC_SERVER,
+                              IID_PPV_ARGS(&dev_enum)))) return out;
+  IEnumMoniker* enumerator = nullptr;
+  if (FAILED(dev_enum->CreateClassEnumerator(CLSID_VideoInputDeviceCategory, &enumerator, 0)) ||
+      !enumerator) { dev_enum->Release(); return out; }
+  IMoniker* moniker = nullptr;
+  int index = 0;
+  while (enumerator->Next(1, &moniker, nullptr) == S_OK) {
+    IPropertyBag* bag = nullptr;
+    if (SUCCEEDED(moniker->BindToStorage(nullptr, nullptr, IID_PPV_ARGS(&bag)))) {
+      VARIANT var{};
+      VariantInit(&var);
+      if (SUCCEEDED(bag->Read(L"FriendlyName", &var, nullptr)) &&
+          var.vt == VT_BSTR && var.bstrVal) {
+        out.emplace_back(index, to_utf8(var.bstrVal));
+        ++index;
+      }
+      VariantClear(&var);
+      bag->Release();
+    }
+    moniker->Release();
+    moniker = nullptr;
+  }
+  enumerator->Release();
+  dev_enum->Release();
+  return out;
+}
+
+std::optional<int> resolve_camera(const std::string& spec,
+                                  const std::vector<std::pair<int, std::string>>& devices) {
+  auto s = trim(spec);
+  if (!s.empty() && std::all_of(s.begin(), s.end(), [](char c) { return isdigit((unsigned char)c); })) {
+    int n = std::stoi(s);
+    // 旧配置里的摄像头编号可能已随设备变化而失效：回退到第一个可用设备
+    if (!devices.empty() && std::none_of(devices.begin(), devices.end(),
+                                         [n](const auto& d) { return d.first == n; }))
+      return devices.front().first;
+    return n;
+  }
+  auto low = to_lower(s);
+  for (auto& [idx, name] : devices)
+    if (low == to_lower(name)) return idx;
+  for (auto& [idx, name] : devices)
+    if (!low.empty() && to_lower(name).find(low) != std::string::npos) return idx;
+  return std::nullopt;
+}
+
+namespace {
+std::atomic<bool> g_wts_session_locked{false};
+}  // namespace
+
+void set_wts_session_locked(bool locked) {
+  g_wts_session_locked.store(locked);
+}
+
+bool wts_session_locked() {
+  return g_wts_session_locked.load();
+}
+
+bool is_workstation_locked() {
+  HDESK h = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+  if (!h) return true;
+  wchar_t buf[256]{};
+  DWORD need = 0;
+  BOOL ok = GetUserObjectInformationW(h, UOI_NAME, buf, sizeof(buf), &need);
+  CloseDesktop(h);
+  if (!ok) return true;
+  return to_lower(to_utf8(buf)) != "default";
+}
+
+// 取当前前台进程完整路径与 exe 名（均转为小写）
+bool foreground_process(std::wstring& path, std::wstring& exe) {
+  HWND fg = GetForegroundWindow();
+  if (!fg || fg == GetDesktopWindow() || !IsWindowVisible(fg)) return false;
+  DWORD pid = 0;
+  GetWindowThreadProcessId(fg, &pid);
+  if (!pid) return false;
+  HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (!h) return false;
+  wchar_t buf[1024]{};
+  DWORD sz = 1024;
+  BOOL ok = QueryFullProcessImageNameW(h, 0, buf, &sz);
+  CloseHandle(h);
+  if (!ok || sz == 0) return false;
+  path.assign(buf, sz);
+  std::transform(path.begin(), path.end(), path.begin(),
+                 [](wchar_t c) { return (wchar_t)towlower(c); });
+  size_t slash = path.find_last_of(L"\\/");
+  exe = (slash == std::wstring::npos) ? path : path.substr(slash + 1);
+  return true;
+}
+
+namespace {
+
+char lower_ascii(char c) {
+  return static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+}
+
+// 大小写不敏感的 * / ? 通配符匹配
+bool wildcard_match_i(const std::string& text, const std::string& pattern) {
+  size_t ti = 0, pi = 0, star = std::string::npos, match = 0;
+  while (ti < text.size()) {
+    if (pi < pattern.size() &&
+        (pattern[pi] == '?' || lower_ascii(pattern[pi]) == lower_ascii(text[ti]))) {
+      ++ti; ++pi;
+    } else if (pi < pattern.size() && pattern[pi] == '*') {
+      star = pi++;
+      match = ti;
+    } else if (star != std::string::npos) {
+      pi = star + 1;
+      ti = ++match;
+    } else {
+      return false;
+    }
+  }
+  while (pi < pattern.size() && pattern[pi] == '*') ++pi;
+  return pi == pattern.size();
+}
+
+}  // namespace
+
+// 用户自定义游戏模式程序：action=pause 暂停指定范围；action=keep 保持检测（排除内置误判）
+// match 支持 exe 名精确匹配、路径片段、以 \ 结尾的目录前缀、以及 * / ? 通配符；keep 优先于 pause
+// scope 仅对 pause 有意义：camera=停推理并释放摄像头，timer=冻结锁屏计时；缺省视为两者全选
+RuleMatch evaluate_process_rules(const std::string& path,
+                                 const std::string& exe,
+                                 const json& rules) {
+  RuleMatch out;
+  if (!rules.is_array()) return out;
+  std::string p = to_lower(path), e = to_lower(exe);
+  std::replace(p.begin(), p.end(), '/', '\\');
+  auto hit = [&](const std::string& raw) -> bool {
+    std::string m = to_lower(raw);
+    std::replace(m.begin(), m.end(), '/', '\\');
+    size_t b = m.find_first_not_of(" \t\r\n");
+    size_t t = m.find_last_not_of(" \t\r\n");
+    if (b == std::string::npos) return false;
+    m = m.substr(b, t - b + 1);
+    if (m.empty()) return false;
+    if (m.find('*') != std::string::npos || m.find('?') != std::string::npos) {
+      if (m.find('\\') != std::string::npos) return wildcard_match_i(p, m);
+      return wildcard_match_i(e, m) || wildcard_match_i(p, m);
+    }
+    if (m.find('\\') != std::string::npos) {
+      if (m.back() == '\\') return p.rfind(m, 0) == 0;
+      return p.find(m) != std::string::npos;
+    }
+    return e == m;
+  };
+  auto scope_of = [](const json& r) -> std::pair<bool, bool> {
+    if (!r.contains("scope") || !r["scope"].is_array()) return {true, true};
+    bool cam = false, timer = false;
+    for (const auto& s : r["scope"]) {
+      if (!s.is_string()) continue;
+      std::string v = to_lower(s.get<std::string>());
+      if (v == "camera" || v == "infer" || v == "摄像头与推理") cam = true;
+      if (v == "timer" || v == "lock" || v == "锁屏计时") timer = true;
+    }
+    if (!cam && !timer) return {true, true};
+    return {cam, timer};
+  };
+
+  for (const auto& r : rules) {
+    if (!r.is_object()) continue;
+    if (r.value("action", "") == "keep" && hit(r.value("match", ""))) {
+      out.action = "keep";
+      return out;
+    }
+  }
+  for (const auto& r : rules) {
+    if (!r.is_object()) continue;
+    // 界面已简化为「程序清单」：缺省 action 即视为暂停检测；旧规则 action=pause 继续兼容
+    if (r.value("action", "pause") == "keep") continue;
+    if (hit(r.value("match", ""))) {
+      auto sc = scope_of(r);
+      out.action = "pause";
+      out.pause_camera |= sc.first;
+      out.pause_timer |= sc.second;
+    }
+  }
+  return out;
+}
+
+std::string match_custom_process_rule(const std::string& path,
+                                      const std::string& exe,
+                                      const json& rules) {
+  return evaluate_process_rules(path, exe, rules).action;
+}
+
+// 判断前台是否应进入游戏模式：用户游戏模式程序优先，再回退保守的内置识别
+bool is_game_foreground(const json& rules) {
+  std::wstring wp, we;
+  if (!foreground_process(wp, we)) return false;
+  std::string p = to_utf8(wp), e = to_utf8(we);
+  RuleMatch rm = evaluate_process_rules(p, e, rules);
+  if (rm.action == "keep") {
+    static std::string last_keep;
+    if (e != last_keep) {
+      last_keep = e;
+      log_info("游戏模式程序：保持检测（排除内置识别）" + e);
+    }
+    return false;
+  }
+  if (rm.action == "pause") {
+    static std::string last_pause;
+    if (e != last_pause) {
+      last_pause = e;
+      log_info("游戏模式程序：命中暂停规则 " + e +
+               "（摄像头=" + (rm.pause_camera ? "停" : "开") +
+               "，锁屏计时=" + (rm.pause_timer ? "冻结" : "正常") + "）");
+    }
+    return rm.pause_camera || rm.pause_timer;
+  }
+
+  return is_builtin_game_process(p, e);
+}
+
+// 保守的内置游戏识别（用户规则未命中时兜底）
+bool is_builtin_game_process(const std::string& path, const std::string& exe) {
+  std::wstring wp = to_wide(path), we = to_wide(exe);
+  std::transform(wp.begin(), wp.end(), wp.begin(),
+                 [](wchar_t c) { return (wchar_t)towlower(c); });
+  std::transform(we.begin(), we.end(), we.begin(),
+                 [](wchar_t c) { return (wchar_t)towlower(c); });
+  static const wchar_t* kPlatformMarkers[] = {
+      L"\\steam\\steamapps\\common\\", L"\\epic games\\", L"\\gog games\\",
+      L"\\xboxgames\\", L"\\wegame\\", L"\\tencent games\\",
+      L"\\battle.net\\", L"\\riot games\\", L"\\ubisoft\\", L"\\games\\",
+  };
+  static const wchar_t* kGameExes[] = {
+      L"cs2.exe", L"csgo.exe", L"dota2.exe", L"leagueoflegends.exe",
+      L"valorant-win64-shipping.exe", L"genshinimpact.exe", L"yuanshen.exe",
+      L"starrail.exe", L"honkaiimpact3rd.exe", L"wow.exe", L"worldofwarcraft.exe",
+      L"eldenring.exe", L"cyberpunk2077.exe", L"pubg.exe", L"apex_legends.exe",
+      L"fortnite.exe", L"overwatch.exe", L"overwatch2.exe", L"gta5.exe",
+      L"rdr2.exe", L"witcher3.exe", L"skyrimse.exe", L"fallout4.exe",
+      L"blackdesertonline.exe", L"dnf.exe", L"crossfire.exe", L"cf.exe",
+      L"palworld.exe", L"helldivers2.exe",
+  };
+  bool hit = false;
+  for (const auto* mk : kPlatformMarkers) {
+    if (wp.find(mk) != std::wstring::npos) { hit = true; break; }
+  }
+  if (!hit) {
+    for (const auto* ge : kGameExes) {
+      if (we == ge) { hit = true; break; }
+    }
+  }
+  if (hit) {
+    static std::wstring last_game;
+    if (we != last_game) {
+      last_game = we;
+      log_info("识别到游戏进程：" + to_utf8(we));
+    }
+  }
+  return hit;
+}
+
+double seconds_since_input() {
+  LASTINPUTINFO info{};
+  info.cbSize = sizeof(info);
+  if (!GetLastInputInfo(&info)) return 9999.0;
+  return ((uint32_t)GetTickCount() - info.dwTime) / 1000.0;
+}
+
+void lock_workstation() {
+  log_info("连续无人超时，正在锁屏 ...");
+  LockWorkStation();
+}
+
+void set_efficiency_mode(bool enable, bool include_parent) {
+  struct STATE { ULONG Version; ULONG ControlMask; ULONG StateMask; };
+  auto apply = [&](HANDLE h) -> bool {
+    if (!h || h == INVALID_HANDLE_VALUE) return false;
+    STATE st{1, 0x1, enable ? (ULONG)0x1 : 0};
+    BOOL ok1 = SetProcessInformation(h, (PROCESS_INFORMATION_CLASS)4, &st, sizeof(st));
+    BOOL ok2 = SetPriorityClass(h, enable ? IDLE_PRIORITY_CLASS : NORMAL_PRIORITY_CLASS);
+    return ok1 && ok2;
+  };
+  bool self = apply(GetCurrentProcess());
+  bool parent = false;
+  if (include_parent) {
+    DWORD ppid = 0;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap != INVALID_HANDLE_VALUE) {
+      PROCESSENTRY32W pe{};
+      pe.dwSize = sizeof(pe);
+      DWORD cur = GetCurrentProcessId();
+      if (Process32FirstW(snap, &pe)) {
+        do {
+          if (pe.th32ProcessID == cur) { ppid = pe.th32ParentProcessID; break; }
+        } while (Process32NextW(snap, &pe));
+      }
+      CloseHandle(snap);
+    }
+    if (ppid && ppid != GetCurrentProcessId()) {
+      HANDLE ph = OpenProcess(PROCESS_SET_INFORMATION, FALSE, ppid);
+      if (ph) { parent = apply(ph); CloseHandle(ph); }
+    }
+  }
+  log_info(std::string("效率模式已") + (enable ? "开启" : "退出") +
+           "（后端=" + (self ? "是" : "否") + ", 主界面=" + (parent ? "是" : "否") + "）");
+}
+
+int pref_from_device(const std::string& dev) {
+  if (dev == "igpu") return 1;
+  if (dev == "dgpu") return 2;
+  return 0;
+}
+std::string gpu_preference_name(int pref) {
+  if (pref == 1) return "集显（省电）";
+  if (pref == 2) return "独显（高性能）";
+  return "系统自动";
+}
+bool apply_gpu_preference(int pref) {
+  HKEY key = nullptr;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER,
+                      L"Software\\Microsoft\\DirectX\\UserGpuPreferences",
+                      0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS)
+    return false;
+  std::wstring val = L"GpuPreference=" + std::to_wstring(pref) + L";";
+  bool ok = RegSetValueExW(key, L"DirectXUserGlobalSettings", 0, REG_SZ,
+                           (const BYTE*)val.c_str(), (DWORD)((val.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
+  RegCloseKey(key);
+  return ok;
+}
+std::vector<std::string> list_physical_gpus() {
+  std::vector<std::string> out;
+  HDEVINFO info = SetupDiGetClassDevsW(&GUID_DEVCLASS_DISPLAY, nullptr, nullptr, DIGCF_PRESENT);
+  if (info == INVALID_HANDLE_VALUE) return out;
+  SP_DEVINFO_DATA data{};
+  data.cbSize = sizeof(data);
+  for (DWORD i = 0; SetupDiEnumDeviceInfo(info, i, &data); ++i) {
+    wchar_t buf[512]{};
+    DWORD got = 0;
+    // 只保留 PCI 物理显卡，排除 OrayIdd / 向日葵等虚拟显示适配器
+    if (!SetupDiGetDeviceRegistryPropertyW(info, &data, SPDRP_HARDWAREID, nullptr,
+                                           (PBYTE)buf, sizeof(buf), &got) ||
+        to_lower(to_utf8(buf)).rfind("pci\\ven_", 0) != 0)
+      continue;
+    if (SetupDiGetDeviceRegistryPropertyW(info, &data, SPDRP_FRIENDLYNAME, nullptr,
+                                          (PBYTE)buf, sizeof(buf), &got) ||
+        SetupDiGetDeviceRegistryPropertyW(info, &data, SPDRP_DEVICEDESC, nullptr,
+                                          (PBYTE)buf, sizeof(buf), &got)) {
+      auto name = to_utf8(buf);
+      if (!name.empty()) out.push_back(name);
+    }
+  }
+  SetupDiDestroyDeviceInfoList(info);
+  return out;
+}
+
+static const wchar_t* kRunValue = L"com.presencelock.app";
+bool read_autostart() {
+  HKEY key = nullptr;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                    0, KEY_READ, &key) != ERROR_SUCCESS) return false;
+  wchar_t buf[1024]{};
+  DWORD sz = sizeof(buf);
+  LONG r = RegQueryValueExW(key, kRunValue, nullptr, nullptr, (PBYTE)buf, &sz);
+  RegCloseKey(key);
+  return r == ERROR_SUCCESS && wcsstr(buf, L"PresenceLock.exe") != nullptr;
+}
+void set_autostart(bool enable) {
+  HKEY key = nullptr;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                      0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS) return;
+  if (enable) {
+    auto exe = join_path(app_dir(), "PresenceLock.exe");
+    std::wstring val = L"\"" + to_wide(exe) + L"\" --tray";
+    RegSetValueExW(key, kRunValue, 0, REG_SZ, (const BYTE*)val.c_str(),
+                   (DWORD)((val.size() + 1) * sizeof(wchar_t)));
+  } else {
+    RegDeleteValueW(key, kRunValue);
+    RegDeleteValueW(key, L"PresenceLock");  // 兼容旧键名
+  }
+  RegCloseKey(key);
+}
+
+SingleInstance::SingleInstance(const wchar_t* name) {
+  mutex_ = CreateMutexW(nullptr, TRUE, name);
+  acquired_ = mutex_ && GetLastError() != ERROR_ALREADY_EXISTS;
+}
+SingleInstance::~SingleInstance() {
+  if (acquired_ && mutex_) ReleaseMutex(mutex_);
+  if (mutex_) CloseHandle(mutex_);
+}
+
+}  // namespace pl

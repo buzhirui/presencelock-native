@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>PresenceLock 安装</title>
+  <link rel="stylesheet" href="installer.css">
+</head>
+<body>
+<div class="wizard">
+  <div class="header">
+    <div>
+      <div class="title" id="page-title">选择安装位置</div>
+      <div class="subtitle" id="page-sub">选择 <span class="link">PresenceLock</span> 的安装文件夹。</div>
+    </div>
+    <img class="brand" id="brand-icon" alt="">
+  </div>
+
+  <div class="body">
+    <section class="step" id="step-dir">
+      <p class="desc" id="dir-desc">安装程序将把 <span class="link">PresenceLock</span> 安装到以下目录。要安装到另一个目录，请点击「浏览(B)...」并选择其他的文件夹。点击「下一步(N)」继续。</p>
+      <div class="group">
+        <div class="group-title">安装目录</div>
+        <div class="dir-row">
+          <input id="dir-input" type="text" spellcheck="false">
+          <button class="btn" id="btn-browse" type="button">浏览(B)...</button>
+        </div>
+      </div>
+      <div class="space">
+        <div>所需空间：<span id="need-space">280.0 MB</span></div>
+        <div>可用空间：<span id="free-space">--</span></div>
+        <div class="progress-sub" id="dir-note">漏检留样与日志将自动避开 U 盘 / 移动磁盘，保存在固定磁盘</div>
+      </div>
+    </section>
+
+    <section class="step" id="step-models" hidden>
+      <p class="desc">检测到本机可用的推理设备。勾选需要下载的模型，安装时会联网获取；未勾选的设备不会出现在程序的推理设备选项中。</p>
+      <div class="group">
+        <div class="group-title">按需下载推理模型</div>
+        <div id="model-list"></div>
+        <div class="progress-sub" id="model-note" style="margin-top:8px"></div>
+      </div>
+    </section>
+
+    <section class="step" id="step-options" hidden>
+      <p class="desc">选择附加任务，然后点击「下一步(N)」继续。</p>
+      <div class="group">
+        <div class="group-title">附加任务</div>
+        <label class="opt"><input type="checkbox" id="opt-desktop" checked> 创建桌面快捷方式</label>
+        <label class="opt"><input type="checkbox" id="opt-launch" checked> 安装完成后运行 PresenceLock</label>
+      </div>
+    </section>
+
+    <section class="step" id="step-ready" hidden>
+      <p class="desc">安装程序已准备好开始安装 <span class="link">PresenceLock</span>。点击「安装(I)」开始安装。</p>
+      <div class="group">
+        <div class="group-title">安装设置</div>
+        <div class="summary" id="ready-summary"></div>
+      </div>
+    </section>
+
+    <section class="step" id="step-progress" hidden>
+      <p class="desc" id="progress-text">正在安装，请稍候…</p>
+      <div class="progress"><div class="progress-fill" id="progress-fill"></div></div>
+      <div class="progress-sub" id="progress-sub">正在解压程序文件…</div>
+    </section>
+
+    <section class="step" id="step-finish" hidden>
+      <p class="desc" id="finish-desc">安装完成。</p>
+      <div class="group">
+        <div class="group-title">完成安装</div>
+        <label class="opt" id="run-finish-row"><input type="checkbox" id="opt-run-finish" checked> 运行 PresenceLock</label>
+      </div>
+    </section>
+
+    <section class="step" id="step-uninstall" hidden>
+      <p class="desc">安装程序将从以下目录卸载 <span class="link">PresenceLock</span>。漏检样本与日志目录不会被删除。点击「卸载(U)」继续。</p>
+      <div class="group">
+        <div class="group-title">安装目录</div>
+        <div class="summary" id="uninstall-dir"></div>
+      </div>
+    </section>
+  </div>
+
+  <div class="footer">
+    <div class="watermark" id="watermark">PresenceLock 1.0.0</div>
+    <div class="buttons">
+      <button class="btn" id="btn-prev" type="button">&lt; 上一步(P)</button>
+      <button class="btn primary" id="btn-next" type="button">下一步(N) &gt;</button>
+      <button class="btn" id="btn-cancel" type="button">取消(C)</button>
+    </div>
+  </div>
+</div>
+<script src="installer.js"></script>
+</body>
+</html>

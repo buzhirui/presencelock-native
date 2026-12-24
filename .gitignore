@@ -1,0 +1,26 @@
+# Dependencies and build artifacts
+_deps/
+build/
+dist/
+models/
+__pycache__/
+*.pyc
+*.pyd
+*.obj
+*.o
+*.log
+
+# Local diagnostics, screenshots and prototypes
+_ui_preview/
+searched-images/
+tools/
+*.dmp
+*.bmp
+/*.png
+
+# Local runtime configuration (contains machine-specific paths)
+config.json
+installed_config_reference.json
+
+# Editor / WorkBuddy project data
+.workbuddy/
