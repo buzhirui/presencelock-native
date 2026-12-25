@@ -1,4 +1,4 @@
-// PresenceLock 2.1.9 · Native — 前端脚本：window.pl 桥接、配置与状态同步、检测组合/游戏模式/留样/关于页交互
+// PresenceLock 2.1.10 · Native — 前端脚本：window.pl 桥接、配置与状态同步、检测组合/游戏模式/留样/关于页交互
 // 文件：renderer.js（由 WebView2 加载，通过 window.pl 与 C++ 宿主通信）
 
 const $ = (id) => document.getElementById(id);
@@ -591,12 +591,14 @@ function handleMessage(msg) {  // 宿主推送通道：state / config / hello / 
         $('btn-apply').disabled = true;
         return;
       }
-      rec = res.recommend;
-      const cur = res.current;
+      rec = res.recommend || {};
+      const cur = res.current || {};
+      const num = (v, d = 0) => (typeof v === 'number' && isFinite(v)) ? v : d;
+      const pct = (v) => (num(v) * 100).toFixed(0) + '%';
       $('learn-box').textContent =
-        `当前参数：YOLO ${cur.yolo_conf.toFixed(2)} / 人脸严格度 ${cur.min_neighbors} -> 召回 ${(cur.recall * 100).toFixed(0)}%，误报 ${cur.false_positive}\n` +
-        `推荐参数：YOLO ${rec.yolo_conf.toFixed(2)} / 人脸严格度 ${rec.min_neighbors} -> 召回 ${(rec.recall * 100).toFixed(0)}%，误报 ${rec.false_positive}\n` +
-        `共 ${res.usable || res.total} 组有效留样；点「应用推荐」热生效并写回 config.json`;
+        `当前参数：YOLO ${num(cur.yolo_conf).toFixed(2)} / 人脸严格度 ${Math.round(num(cur.min_neighbors))} -> 召回 ${pct(cur.recall)}，误报 ${Math.round(num(cur.false_positive))}\n` +
+        `推荐参数：YOLO ${num(rec.yolo_conf).toFixed(2)} / 人脸严格度 ${Math.round(num(rec.min_neighbors))} -> 召回 ${pct(rec.recall)}，误报 ${Math.round(num(rec.false_positive))}\n` +
+        `共 ${res.usable || res.total || 0} 组有效留样；点「应用推荐」热生效并写回 config.json`;
       $('btn-apply').disabled = false;
       break;
     }

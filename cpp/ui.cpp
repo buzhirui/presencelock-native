@@ -1,4 +1,4 @@
-// PresenceLock 2.1.9 · Native — WebView2 宿主实现：本地 HTTPS 资源映射、window.pl 双向消息桥接、托盘菜单与窗口消息循环
+// PresenceLock 2.1.10 · Native — WebView2 宿主实现：本地 HTTPS 资源映射、window.pl 双向消息桥接、托盘菜单与窗口消息循环
 // 文件：ui.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "ui.h"
@@ -596,18 +596,16 @@ json Ui::review_payload(const std::string& action, const std::string& sample,
     out["thumb"] = base64_encode(buf.data(), buf.size());
     return out;
   }
-  // list
+  // list：按 samples.jsonl 读取真实留样条目，与统计和学习共用同一份数据与标签
   json items = json::array();
-  auto rev = load_reviews(state_.sample_dir);
-  std::error_code ec;
-  if (fs::exists(fs::u8path(state_.sample_dir), ec)) {
-    for (const auto& entry : fs::directory_iterator(fs::u8path(state_.sample_dir), ec)) {
-      if (ec) break;
-      std::string name = entry.path().filename().string();
-      if (name.rfind("raw_", 0) != 0) continue;
-      std::string lbl = rev.contains(name) ? rev[name].get<std::string>() : "positive";
-      items.push_back({{"raw", name}, {"time", name}, {"gate", ""}, {"label", lbl}});
-    }
+  double iw = state_.config.value("input_window", 2.0);
+  for (const auto& it : read_samples(state_.sample_dir, iw)) {
+    items.push_back({
+        {"raw", it.raw},
+        {"time", it.meta.value("time", it.raw)},
+        {"gate", it.meta.value("gate", "")},
+        {"label", it.label},
+    });
   }
   out["items"] = items;
   return out;

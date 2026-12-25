@@ -1,4 +1,4 @@
-// PresenceLock 2.1.9 · Native — 主应用实现：监控主循环、锁屏判定与倒计时、摄像头/游戏模式/更新调度、配置补丁与状态推送
+// PresenceLock 2.1.10 · Native — 主应用实现：监控主循环、锁屏判定与倒计时、摄像头/游戏模式/更新调度、配置补丁与状态推送
 // 文件：app.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "app.h"
@@ -351,11 +351,41 @@ void App::start_learn() {
 
 // 后台线程：对留样帧执行回放学习并统计结果
 void App::learn_thread() {
-  auto res = learn_from_samples(cfg_, *detector_,
-      [this](int d, int t) { if (ui_) ui_->set_learning_progress(d, t); },
-      [this] { return stop_.load(); });
-  learn_result_ = {{"ok", res.ok}, {"recommend", {
-      {"yolo_conf", res.best_yolo_conf}, {"min_neighbors", res.best_min_neighbors}}}};
+  // 每次学习分配独立序号，保证即使结果与上次完全相同也会推送给前端
+  static std::atomic<int> learn_seq{0};
+  LearnResult res;
+  if (!detector_) {
+    res.reason = "检测器尚未就绪，请稍后重试";
+  } else {
+    res = learn_from_samples(cfg_, *detector_,
+        [this](int d, int t) { if (ui_) ui_->set_learning_progress(d, t); },
+        [this] { return stop_.load(); });
+  }
+  // 结果与前端 renderer.js 的 learn 分支字段一一对应
+  {
+    std::lock_guard<std::mutex> lk(cfg_mu_);
+    learn_result_ = {
+        {"seq", ++learn_seq},
+        {"ok", res.ok},
+        {"reason", res.reason},
+        {"total", res.total},
+        {"usable", res.positive + res.negative},
+        {"positive", res.positive},
+        {"negative", res.negative},
+        {"current", {
+            {"yolo_conf", res.current_yolo_conf},
+            {"min_neighbors", res.current_min_neighbors},
+            {"recall", res.current_recall},
+            {"false_positive", res.current_fp},
+        }},
+        {"recommend", {
+            {"yolo_conf", res.best_yolo_conf},
+            {"min_neighbors", res.best_min_neighbors},
+            {"recall", res.best_recall},
+            {"false_positive", res.best_fp},
+        }},
+    };
+  }
   learning_ = false;
   if (res.ok) {
     log_learn("当前召回 " + std::to_string((int)(res.current_recall * 100)) + "% -> 推荐 YOLO " +

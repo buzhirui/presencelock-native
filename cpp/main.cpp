@@ -1,4 +1,4 @@
-// PresenceLock 2.1.9 · Native — 程序入口 wWinMain：初始化 App、启动托盘与监控主循环
+// PresenceLock 2.1.10 · Native — 程序入口 wWinMain：初始化 App、启动托盘与监控主循环
 // 文件：main.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "app.h"
