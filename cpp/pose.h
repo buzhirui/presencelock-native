@@ -1,4 +1,4 @@
-// PresenceLock 2.1.20 · Native — 姿态骨架运行时 PoseRuntime 声明（YOLOv8n-pose）
+// PresenceLock 2.1.21 · Native — 姿态骨架运行时 PoseRuntime 声明（YOLOv8n-pose）
 // 文件：pose.h（由 build_native.py / MSVC x64 编译）
 
 #pragma once

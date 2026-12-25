@@ -1,4 +1,4 @@
-# PresenceLock 2.1.5 · Native — GitHub Actions 流水线：push 自动编译验证，推 v* 标签自动发布 Release 与校验和
+# PresenceLock 2.1.21 · Native — GitHub Actions 流水线：push 自动编译验证，推 v* 标签自动发布 Release 与校验和，并同步到码云镜像
 # 文件：build-release.yml
 
 name: Build and Release
@@ -59,3 +59,13 @@ jobs:
             dist/PresenceLock_Setup.exe dist/SHA256SUMS.txt `
             --title "PresenceLock ${{ github.ref_name }} · Native" `
             --generate-notes
+
+      # 国内网络兜底：配置 GITEE_TOKEN（仅 projects 权限）后自动同步安装包与校验和到码云镜像
+      - name: Sync Release to Gitee
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+        run: |
+          if (-not $env:GITEE_TOKEN) { Write-Output 'GITEE_TOKEN 未配置，跳过码云同步'; exit 0 }
+          python scripts/sync_gitee_release.py --tag "${{ github.ref_name }}"
