@@ -1,4 +1,4 @@
-// PresenceLock 2.1.22 · Native — 配置结构与访问器声明：摄像头信息、default/配置路径、样本目录校验与程序规则求值接口
+// PresenceLock 2.1.23 · Native — 配置结构与访问器声明：摄像头信息、default/配置路径、样本目录校验与程序规则求值接口
 // 文件：config.h（由 build_native.py / MSVC x64 编译）
 
 #pragma once

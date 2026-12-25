@@ -1,4 +1,4 @@
-// PresenceLock 2.1.22 · Native — 主应用实现：监控主循环、锁屏判定与倒计时、摄像头/游戏模式/更新调度、配置补丁与状态推送
+// PresenceLock 2.1.23 · Native — 主应用实现：监控主循环、锁屏判定与倒计时、摄像头/游戏模式/更新调度、配置补丁与状态推送
 // 文件：app.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "app.h"
@@ -37,7 +37,7 @@ std::vector<std::string> keys_from_json(const json& arr) {
   }
   return out;
 }
-// 从 "2.1.22 · Native" 中取出纯版本号
+// 从 "2.1.23 · Native" 中取出纯版本号
 std::string version_core(const std::string& v) {
   size_t p = v.find_first_not_of("vV");
   if (p == std::string::npos) return "";
@@ -700,12 +700,14 @@ void App::set_debug(bool v) {
   post_state(state_snapshot());
 }
 
-// 开关观察模式（仅观察不触发锁屏）
+// 开关观察模式（仅观察不触发锁屏），运行时标志与配置在同一把锁内更新
 void App::set_inspect(bool v) {
-  inspect_ = v;
-  std::lock_guard<std::mutex> lk(cfg_mu_);
-  cfg_.data["inspect"] = v;
-  cfg_.save();
+  {
+    std::lock_guard<std::mutex> lk(cfg_mu_);
+    inspect_ = v;
+    cfg_.data["inspect"] = v;
+    cfg_.save();
+  }
   post_state(state_snapshot());
 }
 
@@ -722,6 +724,8 @@ void App::apply_config_patch(const json& patch) {
     old_eff = cfg_.efficiency_mode();
     old_dim = cfg_.dim_seconds();
     cfg_.merge(patch);
+    // 观察模式同时保存在运行时原子标志中，避免通用配置补丁只改文件导致开关被状态回推打回
+    if (patch.contains("inspect")) inspect_ = cfg_.inspect();
     // 摄像头不支持 Hello 时强制关闭 IR
     if (cfg_.use_ir()) {
       devices_ = list_camera_devices();

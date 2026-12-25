@@ -101,7 +101,7 @@ def existing_attachments(repo, release_id, token):
 
 def main():
     ap = argparse.ArgumentParser(description="同步 Release 附件到码云镜像")
-    ap.add_argument("--tag", required=True, help="Release 标签，例如 v2.1.22")
+    ap.add_argument("--tag", required=True, help="Release 标签，例如 v2.1.23")
     ap.add_argument("--repo", default=DEFAULT_REPO, help="码云仓库 owner/repo")
     ap.add_argument("--branch", default="main", help="Release 基于的分支")
     ap.add_argument("--files", nargs="+", default=["dist/PresenceLock_Setup.exe", "dist/SHA256SUMS.txt"])

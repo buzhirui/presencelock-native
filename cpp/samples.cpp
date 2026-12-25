@@ -1,4 +1,4 @@
-// PresenceLock 2.1.22 · Native — 漏检留样实现：按帧保存样本、复核标注读写、样本清理与回放学习
+// PresenceLock 2.1.23 · Native — 漏检留样实现：按帧保存样本、复核标注读写、样本清理与回放学习
 // 文件：samples.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "samples.h"

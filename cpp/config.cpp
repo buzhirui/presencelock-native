@@ -1,4 +1,4 @@
-// PresenceLock 2.1.22 · Native — 配置实现：config.json 读写与默认值、显卡/摄像头枚举、游戏进程识别与程序清单规则匹配
+// PresenceLock 2.1.23 · Native — 配置实现：config.json 读写与默认值、显卡/摄像头枚举、游戏进程识别与程序清单规则匹配
 // 文件：config.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "config.h"

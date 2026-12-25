@@ -358,7 +358,12 @@ class NativeWizard:
         self.fonts = []
         self.hicon = None
         self.worker = None
+        self.scale = 1.0
         self._wndproc_ref = WNDPROC(self._wndproc)
+
+    # 按系统 DPI 缩放逻辑坐标，保证高 DPI 下文字与控件同步放大
+    def _s(self, value):
+        return round(value * self.scale)
 
     # -------------------------------------------------------------- 创建
     def run(self):
@@ -366,6 +371,10 @@ class NativeWizard:
             user32.SetProcessDPIAware()
         except Exception:
             pass
+        hdc = user32.GetDC(None)
+        dpi = gdi32.GetDeviceCaps(hdc, 88) or 96  # LOGPIXELSX
+        user32.ReleaseDC(None, hdc)
+        self.scale = max(1.0, dpi / 96.0)
         icc = INITCOMMONCONTROLSEX(ctypes.sizeof(INITCOMMONCONTROLSEX), ICC_PROGRESS_CLASS)
         comctl32.InitCommonControlsEx(ctypes.byref(icc))
 
@@ -382,7 +391,7 @@ class NativeWizard:
 
         style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
         exstyle = WS_EX_DLGMODALFRAME | WS_EX_CONTROLPARENT
-        outer = RECT(0, 0, self.WIDTH, self.HEIGHT)
+        outer = RECT(0, 0, self._s(self.WIDTH), self._s(self.HEIGHT))
         user32.AdjustWindowRectEx(ctypes.byref(outer), style, False, exstyle)
         win_w = outer.right - outer.left
         win_h = outer.bottom - outer.top
@@ -419,7 +428,7 @@ class NativeWizard:
         hwnd = user32.CreateWindowExW(
             0, cls_name, text,
             WS_CHILD | WS_VISIBLE | style,
-            x, y, w, h,
+            self._s(x), self._s(y), self._s(w), self._s(h),
             self.hwnd, ctypes.cast(cid or 0, wintypes.HMENU),
             ctypes.cast(kernel32.GetModuleHandleW(None), wintypes.HINSTANCE), None,
         )
@@ -462,36 +471,34 @@ class NativeWizard:
 
     # 构建全部安装向导步骤的控件
     def _build(self):
-        hdc = user32.GetDC(None)
-        dpi = gdi32.GetDeviceCaps(hdc, 88) or 96  # LOGPIXELSX
-        user32.ReleaseDC(None, hdc)
-        scale = max(1.0, dpi / 96.0)
+        scale = self.scale
         f_normal = _font(round(12 * scale))
         f_small = _font(round(11 * scale))
         f_title = _font(round(15 * scale), True)
         self.fonts.extend([f_normal, f_small, f_title])
 
         # 顶部标题区
-        self._label(self.ctx.get("title", "PresenceLock 安装"), 20, 13, 420, 24,
+        self._label(self.ctx.get("title", "PresenceLock 安装"), 20, 10, 420, 28,
                     ID_TITLE, f_title)
-        self._label(self.ctx.get("subtitle", ""), 20, 41, 420, 24,
+        self._label(self.ctx.get("subtitle", ""), 20, 42, 420, 26,
                     ID_SUBTITLE, f_normal)
         self._label("", 470, 13, 48, 48, ID_BRAND, None, SS_ICON)
         icon_path = self.ctx.get("icon")
         if icon_path and os.path.isfile(icon_path):
-            self.hicon = user32.LoadImageW(None, icon_path, IMAGE_ICON, 48, 48,
-                                           LR_LOADFROMFILE)
+            icon_size = self._s(48)
+            self.hicon = user32.LoadImageW(None, icon_path, IMAGE_ICON,
+                                           icon_size, icon_size, LR_LOADFROMFILE)
             if self.hicon:
                 user32.SendMessageW(self.controls[ID_BRAND], STM_SETICON,
                                     self.hicon, 0)
 
-        # 底部区域
+        # 底部区域：按逻辑坐标加宽按钮，避免高 DPI 下文字溢出或相互重叠
         self._label(f"PresenceLock {self.ctx.get('version', '1.0.0')}",
-                    20, 526, 200, 20, ID_WATERMARK, f_small)
-        self._button("< 上一步(P)", 264, 522, 84, 26, ID_BTN_PREV, f_normal)
-        self._button("下一步(N) >", 354, 522, 92, 26, ID_BTN_NEXT, f_normal,
+                    20, 524, 200, 24, ID_WATERMARK, f_small)
+        self._button("< 上一步(P)", 236, 520, 100, 30, ID_BTN_PREV, f_normal)
+        self._button("下一步(N) >", 342, 520, 108, 30, ID_BTN_NEXT, f_normal,
                      BS_DEFPUSHBUTTON | WS_TABSTOP)
-        self._button("取消(C)", 452, 522, 68, 26, ID_BTN_CANCEL, f_normal)
+        self._button("取消(C)", 456, 520, 68, 30, ID_BTN_CANCEL, f_normal)
 
         # step-dir
         self._label("", 20, 90, 500, 65, ID_DIR_DESC, f_normal)
@@ -700,21 +707,23 @@ class NativeWizard:
             user32.GetWindowRect(wintypes.HWND(lparam), ctypes.byref(rect))
             origin = POINT(0, 0)
             user32.ClientToScreen(hwnd, ctypes.byref(origin))
-            if rect.top - origin.y < self.HEADER_H:
+            if rect.top - origin.y < self._s(self.HEADER_H):
                 return user32.GetSysColorBrush(COLOR_WINDOW)
             return user32.GetSysColorBrush(COLOR_3DFACE)
         if msg == WM_PAINT:
             ps = PAINTSTRUCT()
             hdc = user32.BeginPaint(hwnd, ctypes.byref(ps))
             face = user32.GetSysColorBrush(COLOR_3DFACE)
-            r = RECT(0, 0, self.WIDTH, self.HEIGHT)
+            w, h = self._s(self.WIDTH), self._s(self.HEIGHT)
+            header_h, footer_y = self._s(self.HEADER_H), self._s(self.FOOTER_Y)
+            r = RECT(0, 0, w, h)
             user32.FillRect(hdc, ctypes.byref(r), face)
-            hr = RECT(0, 0, self.WIDTH, self.HEADER_H)
+            hr = RECT(0, 0, w, header_h)
             user32.FillRect(hdc, ctypes.byref(hr), user32.GetSysColorBrush(COLOR_WINDOW))
             line = user32.GetSysColorBrush(COLOR_3DSHADOW)
-            r2 = RECT(0, self.HEADER_H, self.WIDTH, self.HEADER_H + 1)
+            r2 = RECT(0, header_h, w, header_h + 1)
             user32.FillRect(hdc, ctypes.byref(r2), line)
-            r3 = RECT(0, self.FOOTER_Y, self.WIDTH, self.FOOTER_Y + 1)
+            r3 = RECT(0, footer_y, w, footer_y + 1)
             user32.FillRect(hdc, ctypes.byref(r3), line)
             user32.EndPaint(hwnd, ctypes.byref(ps))
             return 0

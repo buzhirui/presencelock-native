@@ -28,7 +28,7 @@ from winreg import (
 )
 
 APP_NAME = "PresenceLock"
-APP_VERSION = "2.1.22"
+APP_VERSION = "2.1.23"
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\PresenceLock"
 DEFAULT_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")),
                            "Programs", "PresenceLock")
@@ -547,7 +547,8 @@ def _run_native_wizard(uninstall: bool, install_dir: str) -> int:
     ctx.update({
         "title": "卸载 PresenceLock" if uninstall else "PresenceLock 安装",
         "subtitle": "",
-        "version": read_installed_version() or APP_VERSION,
+        # 安装向导显示安装包自身版本；卸载向导显示当前已安装版本
+        "version": (read_installed_version() or APP_VERSION) if uninstall else APP_VERSION,
         "icon": icon_file(),
         "install_dir": install_dir,
         "dir_desc": dir_desc,

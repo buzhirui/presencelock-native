@@ -1,4 +1,4 @@
-// PresenceLock 2.1.22 · Native — 前端脚本：window.pl 桥接、配置与状态同步、检测组合/游戏模式/留样/关于页交互
+// PresenceLock 2.1.23 · Native — 前端脚本：window.pl 桥接、配置与状态同步、检测组合/游戏模式/留样/关于页交互
 // 文件：renderer.js（由 WebView2 加载，通过 window.pl 与 C++ 宿主通信）
 
 const $ = (id) => document.getElementById(id);
@@ -755,9 +755,6 @@ function handleMessage(msg) {
       $('frame-placeholder').hidden = true;
       break;
     }
-    case 'cameras':
-      renderCameras(msg.cameras || []);
-      break;
     case 'learn_progress': {
       if (!learnBusy) break;  // 后台自动学习不打扰用户
       const done = Math.round(msg.done || 0), total = Math.round(msg.total || 0);
@@ -983,7 +980,7 @@ function bindEvents() {
   $('obs-switch').onclick = () => {
     inspect = !inspect;
     setSwitch($('obs-switch'), inspect);
-    patchConfig({ inspect });
+    send({ cmd: 'set_inspect', value: inspect });
   };
   $('samples-switch').onclick = () => {
     cfg.samples = !cfg.samples;
