@@ -85,7 +85,7 @@ PresenceLock_Setup.exe --install-dir "D:\App" --no-gui  # 静默覆盖安装
 1. **全局代码质量检查**：审查本轮改动，清理死代码、重复实现、过时注释与并发/竞态隐患；统一配置、模型路径与版本常量的单一真源。
 2. **注释检查**：核对模块头、关键函数头、复杂分支与新逻辑注释，补齐缺失或过时描述，保持中英文术语一致。
 3. **功能测试**：编译并在真实界面与摄像头上回归测试（首次运行引导、更新须知、模型管理动态生效与强制重启、检测组合同步、摄像头枚举、游戏模式、样本学习/复核、自动更新、安装向导与静默安装、全屏布局）；确认用户配置与留样未受影响。
-4. **推送**：测试通过后执行 `python build_native.py --release --note "更新说明"` 统一升版并生成安装包与 `SHA256SUMS.txt`，提交 `main` 并打 `vX.Y.Z` 标签推送；GitHub Actions 自动发布 Release 并尝试由 `GITEE_TOKEN` 同步附件至码云镜像（若 GitHub 运行器到码云上传受阻，用同一 CI 安装包在本机执行 `scripts/sync_gitee_release.py --tag vX.Y.Z` 补同步）；确认两端 `SHA256SUMS.txt` 一致，并用新安装包覆盖本地安装复验。
+4. **推送**：测试通过后执行 `python build_native.py --release --note "更新说明"` 统一升版并生成安装包与 `SHA256SUMS.txt`，提交 `main` 并打 `vX.Y.Z` 标签推送；同步把 `main` 与 `vX.Y.Z` 标签推送到码云镜像仓库，确保码云 Release 基于正确提交。GitHub Actions 自动发布 Release 并尝试由 `GITEE_TOKEN` 同步附件至码云镜像（若 GitHub 运行器到码云上传受阻，用同一 CI 安装包在本机执行 `scripts/sync_gitee_release.py --tag vX.Y.Z` 补同步）；确认两端 `SHA256SUMS.txt` 一致，并用新安装包覆盖本地安装复验。
 5. **winget 更新**：用 CI 发布包的 SHA-256 更新 `winget/manifests/b/buzhirui/PresenceLock/<版本>/` 三份清单（版本号、下载 URL、校验和），执行 `winget validate --manifest <目录>` 通过后同步更新 winget PR。
 
 ## 版本
