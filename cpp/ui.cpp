@@ -1,4 +1,4 @@
-// PresenceLock 2.1.10 · Native — WebView2 宿主实现：本地 HTTPS 资源映射、window.pl 双向消息桥接、托盘菜单与窗口消息循环
+// PresenceLock 2.1.11 · Native — WebView2 宿主实现：本地 HTTPS 资源映射、window.pl 双向消息桥接、托盘菜单与窗口消息循环
 // 文件：ui.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "ui.h"
@@ -184,6 +184,7 @@ const wchar_t* kBridgeScript = LR"JS(
     openDir: function (t) { return call('openDir', t); },
     openUrl: function (u) { return call('openUrl', u); },
     confirm: function (o) { return call('confirm', o); },
+    askKeepSamples: function (o) { return call('askKeepSamples', o); },
     restartDialog: function (o) { return call('restartDialog', o); },
     restart: function () { return call('restart'); },
     quit: function () { return call('quit'); },
@@ -684,6 +685,14 @@ void Ui::on_invoke(int id, const std::string& method, const json& arg) {
         L"日志与配置不受影响。此操作不可撤销。";
     int r = MessageBoxW(hwnd_, msg.c_str(), L"清除留样", MB_OKCANCEL | MB_ICONWARNING);
     reply(id, r == IDOK);
+  } else if (method == "askKeepSamples") {
+    int total = arg.value("total", 0);
+    std::wstring msg = L"样本学习已完成，共 " + std::to_wstring(total) +
+        L" 组留样。\n\n是否保留这些留样？\n\n"
+        L"「是」：保留留样与复核标注，方便后续继续学习；\n"
+        L"「否」：清除留样图片、samples.jsonl 与 reviews.json（日志与配置不受影响，不可撤销）。";
+    int r = MessageBoxW(hwnd_, msg.c_str(), L"样本学习完成", MB_YESNO | MB_ICONQUESTION);
+    reply(id, r == IDYES);
   } else if (method == "restartDialog") {
     std::string label = arg.value("label", "新的推理设备");
     std::wstring msg = L"推理设备已切换为「" + to_wide(label) +

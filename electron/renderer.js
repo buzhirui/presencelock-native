@@ -1,4 +1,4 @@
-// PresenceLock 2.1.10 · Native — 前端脚本：window.pl 桥接、配置与状态同步、检测组合/游戏模式/留样/关于页交互
+// PresenceLock 2.1.11 · Native — 前端脚本：window.pl 桥接、配置与状态同步、检测组合/游戏模式/留样/关于页交互
 // 文件：renderer.js（由 WebView2 加载，通过 window.pl 与 C++ 宿主通信）
 
 const $ = (id) => document.getElementById(id);
@@ -11,6 +11,7 @@ let autostart = false;
 let autostartBusy = false;
 let rec = null;
 let learnBusy = false;
+let lastLearnSummary = '';
 let sampleTotal = 0;
 let debounceTimer = {};
 let gpus = [];
@@ -577,17 +578,27 @@ function handleMessage(msg) {  // 宿主推送通道：state / config / hello / 
     case 'cameras':
       renderCameras(msg.cameras || []);
       break;
-    case 'learn_progress':
-      $('learn-box').textContent = `正在回放 ${msg.done}/${msg.total} 组留样…`;
+    case 'learn_progress': {
+      if (!learnBusy) break;  // 后台自动学习不打扰用户
+      const done = Math.round(msg.done || 0), total = Math.round(msg.total || 0);
+      const p = total > 0 ? Math.min(100, Math.round(100 * done / total)) : 0;
+      $('learn-progress').hidden = false;
+      $('learn-progress-bar').style.width = p + '%';
+      $('learn-box').textContent = `正在回放 ${done}/${total} 组留样… (${p}%)`;
       break;
+    }
     case 'learn': {
+      const wasManual = learnBusy;
       learnBusy = false;
       $('btn-learn').disabled = false;
       $('btn-learn').textContent = '开始学习';
+      $('learn-progress').hidden = true;
+      $('learn-progress-bar').style.width = '0%';
       const res = msg.result || msg;
       if (!res.ok) {
         $('learn-box').textContent = '学习失败：' + (res.reason || '未知原因');
         rec = null;
+        lastLearnSummary = '';
         $('btn-apply').disabled = true;
         return;
       }
@@ -595,11 +606,18 @@ function handleMessage(msg) {  // 宿主推送通道：state / config / hello / 
       const cur = res.current || {};
       const num = (v, d = 0) => (typeof v === 'number' && isFinite(v)) ? v : d;
       const pct = (v) => (num(v) * 100).toFixed(0) + '%';
-      $('learn-box').textContent =
+      lastLearnSummary =
         `当前参数：YOLO ${num(cur.yolo_conf).toFixed(2)} / 人脸严格度 ${Math.round(num(cur.min_neighbors))} -> 召回 ${pct(cur.recall)}，误报 ${Math.round(num(cur.false_positive))}\n` +
         `推荐参数：YOLO ${num(rec.yolo_conf).toFixed(2)} / 人脸严格度 ${Math.round(num(rec.min_neighbors))} -> 召回 ${pct(rec.recall)}，误报 ${Math.round(num(rec.false_positive))}\n` +
         `共 ${res.usable || res.total || 0} 组有效留样；点「应用推荐」热生效并写回 config.json`;
+      $('learn-box').textContent = lastLearnSummary;
       $('btn-apply').disabled = false;
+      if (wasManual) {
+        (async () => {
+          const keep = await window.pl.askKeepSamples({ total: res.usable || res.total || 0 });
+          if (!keep) send({ cmd: 'clear_samples' });
+        })();
+      }
       break;
     }
     case 'review': {
@@ -619,10 +637,16 @@ function handleMessage(msg) {  // 宿主推送通道：state / config / hello / 
       }
       sampleTotal = 0;
       $('sample-stat').textContent = '已留样 0 组（0 正 / 0 负）';
-      $('learn-box').textContent = `已清除 ${msg.removed || 0} 个留样文件（日志与配置保留）。`;
       $('review-panel').hidden = true;
-      rec = null;
-      $('btn-apply').disabled = true;
+      if (lastLearnSummary) {
+        $('learn-box').textContent = lastLearnSummary +
+          `\n已按你的选择清除 ${msg.removed || 0} 个留样文件（日志与配置保留）。`;
+        lastLearnSummary = '';
+      } else {
+        $('learn-box').textContent = `已清除 ${msg.removed || 0} 个留样文件（日志与配置保留）。`;
+        rec = null;
+        $('btn-apply').disabled = true;
+      }
       break;
     }
   }
@@ -875,8 +899,11 @@ function bindEvents() {
   $('btn-learn').onclick = () => {
     if (learnBusy) return;
     learnBusy = true;
+    lastLearnSummary = '';
     $('btn-learn').disabled = true;
     $('btn-learn').textContent = '学习中…';
+    $('learn-progress').hidden = false;
+    $('learn-progress-bar').style.width = '0%';
     $('learn-box').textContent = '正在启动样本回放学习…';
     send({ cmd: 'learn' });
   };

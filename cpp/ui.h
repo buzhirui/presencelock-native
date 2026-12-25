@@ -1,4 +1,4 @@
-// PresenceLock 2.1.10 · Native — WebView2 宿主与托盘界面类 Ui 声明、window.pl 桥接接口
+// PresenceLock 2.1.11 · Native — WebView2 宿主与托盘界面类 Ui 声明、window.pl 桥接接口
 // 文件：ui.h（由 build_native.py / MSVC x64 编译）
 
 #pragma once

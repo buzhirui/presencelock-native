@@ -223,6 +223,9 @@
             <button class="btn" id="btn-open-samples" type="button">打开目录</button>
             <button class="btn danger" id="btn-clear-samples" type="button">清除留样</button>
           </div>
+          <div class="learn-progress" id="learn-progress" hidden>
+            <div class="learn-progress-bar" id="learn-progress-bar"></div>
+          </div>
           <div class="learn-box" id="learn-box">回放留样原图校准 YOLO 置信度与人脸严格度，不重新训练模型。</div>
           <label class="check" style="margin-top:10px"><input type="checkbox" id="c-autolearn" /><span>每新增 10 组留样自动后台学习</span></label>
         </div>
@@ -248,7 +251,7 @@
         <div class="card-title">关于 PresenceLock</div>
         <div class="card-sub">摄像头存在检测 · 持续无人自动锁屏</div>
         <div class="divider"></div>
-        <div class="kv"><span>版本</span><span id="about-version">2.1.10 · Native</span></div>
+        <div class="kv"><span>版本</span><span id="about-version">2.1.11 · Native</span></div>
         <div class="kv"><span>判定规则</span><span>YOLOv8 + 人脸 / 姿态双通道确认（AND）</span></div>
         <div class="kv"><span>模型</span><span id="about-model">models/yolov8n.onnx</span></div>
         <div class="kv"><span>配置文件</span><span id="about-config">程序目录/config.json</span></div>

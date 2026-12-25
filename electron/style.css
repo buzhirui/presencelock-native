@@ -282,6 +282,15 @@ body {
 .btn.small { padding: 3px 9px; }
 .btn.danger { color: var(--danger-text); border-color: var(--danger-border); background: var(--danger-bg); }
 .btn.danger:hover { background: var(--danger-hover); }
+.learn-progress {
+  margin-top: 10px; height: 7px; border-radius: 4px; overflow: hidden;
+  background: var(--subtle); border: 1px solid var(--border);
+}
+.learn-progress[hidden] { display: none; }
+.learn-progress-bar {
+  height: 100%; width: 0; background: var(--blue);
+  transition: width .12s linear;
+}
 .learn-box {
   margin-top: 10px; padding: 8px 10px; border-radius: 6px;
   background: var(--subtle); border: 1px solid var(--border);
