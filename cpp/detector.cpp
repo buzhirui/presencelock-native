@@ -1,4 +1,4 @@
-// PresenceLock 2.1.17 · Native — 综合存在检测器实现：按预设装配 YOLO/人脸/姿态/HOG 通道并做 AND 融合判定
+// PresenceLock 2.1.20 · Native — 综合存在检测器实现：按预设装配 YOLO/人脸/姿态/HOG 通道并做 AND 融合判定
 // 文件：detector.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "detector.h"

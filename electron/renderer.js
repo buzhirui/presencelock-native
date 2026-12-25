@@ -1,4 +1,4 @@
-// PresenceLock 2.1.17 · Native — 前端脚本：window.pl 桥接、配置与状态同步、检测组合/游戏模式/留样/关于页交互
+// PresenceLock 2.1.20 · Native — 前端脚本：window.pl 桥接、配置与状态同步、检测组合/游戏模式/留样/关于页交互
 // 文件：renderer.js（由 WebView2 加载，通过 window.pl 与 C++ 宿主通信）
 
 const $ = (id) => document.getElementById(id);
@@ -368,6 +368,7 @@ function syncControls() {
   setSwitch($('samples-switch'), cfg.samples);
   setSwitch($('debug-switch'), debugOn);
   if ($('auto-update-switch')) setSwitch($('auto-update-switch'), cfg.auto_update !== false);
+  if ($('update-source-select')) $('update-source-select').value = cfg.update_source || 'auto';
 
   $('s-timeout').value = cfg.timeout;
   $('v-timeout').textContent = `${Math.round(cfg.timeout)}s`;
@@ -1021,6 +1022,12 @@ function bindEvents() {
   $('btn-open-log').onclick = () => window.pl.openDir('log');
   $('btn-about-samples').onclick = () => window.pl.openDir('samples');
   $('btn-github').onclick = () => window.pl.openUrl('https://github.com/buzhirui/presencelock-native');
+  if ($('btn-gitee')) $('btn-gitee').onclick = () => window.pl.openUrl('https://gitee.com/buzhirui/presencelock-native');
+  if ($('update-source-select')) {
+    $('update-source-select').onchange = () => {
+      patchConfig({ update_source: $('update-source-select').value });
+    };
+  }
   if ($('auto-update-switch')) {
     $('auto-update-switch').onclick = () => {
       const want = cfg.auto_update === false;

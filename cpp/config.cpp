@@ -1,7 +1,8 @@
-// PresenceLock 2.1.17 · Native — 配置实现：config.json 读写与默认值、显卡/摄像头枚举、游戏进程识别与程序清单规则匹配
+// PresenceLock 2.1.20 · Native — 配置实现：config.json 读写与默认值、显卡/摄像头枚举、游戏进程识别与程序清单规则匹配
 // 文件：config.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "config.h"
+#include "update.h"
 #include <cwctype>
 #include <dshow.h>
 #include <setupapi.h>
@@ -55,6 +56,11 @@ json default_config() {
       {"update_check_hours", 12},
       {"update_last_check", 0.0},
       {"update_proxy", ""},
+      {"update_source", "auto"},
+      {"update_repo", UPDATE_REPO},
+      {"update_gitee_repo", UPDATE_GITEE_REPO},
+      {"update_check_url", ""},
+      {"update_api_base", ""},
   };
 }
 

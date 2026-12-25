@@ -1,4 +1,4 @@
-// PresenceLock 2.1.17 · Native — 主应用实现：监控主循环、锁屏判定与倒计时、摄像头/游戏模式/更新调度、配置补丁与状态推送
+// PresenceLock 2.1.20 · Native — 主应用实现：监控主循环、锁屏判定与倒计时、摄像头/游戏模式/更新调度、配置补丁与状态推送
 // 文件：app.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "app.h"
@@ -777,7 +777,7 @@ void App::update_thread(bool manual) {
     }
     post_state(state_snapshot());
   };
-  std::string proxy;
+  std::string proxy, mode, gh_repo, gitee_repo, custom_check, custom_api;
   int hours = 12;
   double last = 0;
   {
@@ -785,6 +785,11 @@ void App::update_thread(bool manual) {
     proxy = cfg_.update_proxy();
     hours = cfg_.update_check_hours();
     last = cfg_.update_last_check();
+    mode = cfg_.data.value("update_source", "auto");
+    gh_repo = cfg_.data.value("update_repo", UPDATE_REPO);
+    gitee_repo = cfg_.data.value("update_gitee_repo", UPDATE_GITEE_REPO);
+    custom_check = cfg_.data.value("update_check_url", "");
+    custom_api = cfg_.data.value("update_api_base", "");
   }
   double now = (double)time(nullptr);
   if (!manual && last > 0 && (now - last) < hours * 3600.0) {
@@ -796,43 +801,64 @@ void App::update_thread(bool manual) {
     cfg_.data["update_last_check"] = now;
     cfg_.save();
   }
-  set_status("checking", "", "正在检查更新…", false);
-  std::string tag = latest_release_tag(proxy);
-  if (tag.empty()) {
-    set_status("idle", "", "暂无已发布版本", false);
+  // 按用户选择构造更新源列表：默认 GitHub 优先，失败自动切码云；自定义镜像优先于内置源
+  std::vector<UpdateSource> sources;
+  if (!custom_check.empty() || !custom_api.empty()) {
+    sources.push_back(custom_source(custom_check, custom_api));
+  }
+  if (mode == "github") {
+    sources.push_back(github_source(gh_repo));
+  } else if (mode == "gitee") {
+    sources.push_back(gitee_source(gitee_repo));
+  } else {
+    sources.push_back(github_source(gh_repo));
+    sources.push_back(gitee_source(gitee_repo));
+  }
+  std::string last_error;
+  for (const auto& src : sources) {
+    set_status("checking", "", "正在检查更新（" + src.name + "）…", false);
+    std::string tag = latest_release_tag(proxy, src);
+    if (tag.empty()) {
+      last_error = src.name + " 无法连接";
+      log_warn("更新源 " + src.name + " 不可用，尝试下一个源");
+      continue;
+    }
+    if (!update_is_newer(tag)) {
+      set_status("uptodate", tag, "已是最新版本", false);
+      return;
+    }
+    UpdateRelease rel;
+    if (!fetch_release_info(tag, rel, proxy, src)) {
+      last_error = src.name + " 无法获取更新包信息";
+      log_warn("更新源 " + src.name + " 获取 " + tag + " 信息失败，尝试下一个源");
+      continue;
+    }
+    set_status("downloading", tag, "正在从" + src.name + "下载 " + tag + "…", false);
+    std::error_code ec;
+    std::string dir = join_path(app_dir(), "updates");
+    fs::create_directories(fs::u8path(dir), ec);
+    std::string dest = join_path(dir, "PresenceLock_Setup_" + tag + ".exe");
+    if (!download_and_verify(rel.setup_url, dest, rel.sha256, proxy)) {
+      last_error = src.name + " 更新包下载或校验失败";
+      log_warn("更新源 " + src.name + " 下载失败，尝试下一个源");
+      continue;
+    }
+    {
+      std::lock_guard<std::mutex> lk(update_mu_);
+      update_setup_path_ = dest;
+      update_tag_ = tag;
+    }
+    set_status("ready", tag, "新版本 " + tag + " 已从" + src.name + "下载并校验通过", true);
+    log_info("从 " + src.name + " 发现新版本 " + tag + "，安装包已就绪：" + dest);
+    std::wstring msg = L"发现 PresenceLock 新版本 " + to_wide(tag) +
+        L"\n\n安装包已下载并通过 SHA-256 校验。\n是否立即安装并重启？";
+    if (MessageBoxW(nullptr, msg.c_str(), L"PresenceLock 更新",
+                    MB_YESNO | MB_ICONINFORMATION) == IDYES) {
+      apply_update();
+    }
     return;
   }
-  if (!update_is_newer(tag)) {
-    set_status("uptodate", tag, "已是最新版本", false);
-    return;
-  }
-  UpdateRelease rel;
-  if (!fetch_release_info(tag, rel, proxy)) {
-    set_status("error", tag, "无法获取更新包信息", false);
-    return;
-  }
-  set_status("downloading", tag, "正在下载 " + tag + "…", false);
-  std::error_code ec;
-  std::string dir = join_path(app_dir(), "updates");
-  fs::create_directories(fs::u8path(dir), ec);
-  std::string dest = join_path(dir, "PresenceLock_Setup_" + tag + ".exe");
-  if (!download_and_verify(rel.setup_url, dest, rel.sha256, proxy)) {
-    set_status("error", tag, "更新包下载或校验失败", false);
-    return;
-  }
-  {
-    std::lock_guard<std::mutex> lk(update_mu_);
-    update_setup_path_ = dest;
-    update_tag_ = tag;
-  }
-  set_status("ready", tag, "新版本 " + tag + " 已下载并校验通过", true);
-  log_info("发现新版本 " + tag + "，安装包已就绪：" + dest);
-  std::wstring msg = L"发现 PresenceLock 新版本 " + to_wide(tag) +
-      L"\n\n安装包已下载并通过 SHA-256 校验。\n是否立即安装并重启？";
-  if (MessageBoxW(nullptr, msg.c_str(), L"PresenceLock 更新",
-                  MB_YESNO | MB_ICONINFORMATION) == IDYES) {
-    apply_update();
-  }
+  set_status("error", "", last_error.empty() ? "所有更新源均不可用" : last_error, false);
 }
 
 // 校验通过后启动静默安装器并退出主程序

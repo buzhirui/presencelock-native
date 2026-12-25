@@ -271,15 +271,17 @@
         <div class="card-title">关于 PresenceLock</div>
         <div class="card-sub">摄像头存在检测 · 持续无人自动锁屏</div>
         <div class="divider"></div>
-        <div class="kv"><span>版本</span><span id="about-version">2.1.17 · Native</span></div>
+        <div class="kv"><span>版本</span><span id="about-version">2.1.20 · Native</span></div>
         <div class="kv"><span>判定规则</span><span>YOLOv8 + 人脸 / 姿态双通道确认（AND）</span></div>
         <div class="kv"><span>模型</span><span id="about-model">models/yolov8n.onnx</span></div>
         <div class="kv"><span>配置文件</span><span id="about-config">程序目录/config.json</span></div>
         <div class="kv"><span>日志文件</span><span id="about-log">样本目录\presence_lock.log</span></div>
         <div class="kv"><span>样本目录</span><span id="about-samples">自动选择</span></div>
-        <div class="kv"><span>项目主页</span><button class="link-btn" id="btn-github" type="button">github.com/buzhirui/presencelock-native</button></div>
+        <div class="kv"><span>GitHub 主页</span><button class="link-btn" id="btn-github" type="button">github.com/buzhirui/presencelock-native</button></div>
+        <div class="kv"><span>码云镜像</span><button class="link-btn" id="btn-gitee" type="button">gitee.com/buzhirui/presencelock-native</button></div>
         <div class="divider"></div>
         <div class="kv"><span>自动检查更新</span><button class="switch" id="auto-update-switch" type="button" aria-label="自动检查更新"><span class="knob"></span></button></div>
+        <div class="kv"><span>更新源</span><select id="update-source-select" class="select" aria-label="更新源"><option value="auto">自动（GitHub 优先，码云兜底）</option><option value="github">仅 GitHub</option><option value="gitee">仅码云</option></select></div>
         <div class="kv"><span>更新状态</span><span id="update-status">检查中…</span></div>
         <div class="btn-row">
           <button class="btn" id="btn-check-update" type="button">检查更新</button>

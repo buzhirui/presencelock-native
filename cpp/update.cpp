@@ -1,4 +1,4 @@
-// PresenceLock 2.1.17 · Native — 自动更新实现：302 读 tag 避限流、Release 资产与 SHA-256 校验、静默安装与重启
+// PresenceLock 2.1.20 · Native — 自动更新实现：302 读 tag 避限流、Release 资产与 SHA-256 校验、静默安装与重启
 // 文件：update.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "update.h"
@@ -17,6 +17,12 @@ constexpr const char* kCheckUrl =
     "https://github.com/buzhirui/presencelock-native/releases/latest";
 constexpr const char* kApiBase =
     "https://api.github.com/repos/buzhirui/presencelock-native/releases/tags/";
+
+// 码云 Release API：latest 直接返回 JSON，列表接口用于按 tag 精确取资产
+std::string gitee_api_base(const std::string& repo) {
+  return std::string("https://gitee.com/api/v5/repos/") +
+         (repo.empty() ? UPDATE_GITEE_REPO : repo) + "/releases";
+}
 
 struct HttpResult {
   bool ok = false;
@@ -202,17 +208,56 @@ std::string sha256_from_checksums(const std::string& text, const std::string& fi
 
 }  // namespace
 
-std::string latest_release_tag(const std::string& proxy) {
+UpdateSource github_source(const std::string& repo) {
+  UpdateSource s;
+  s.name = "GitHub";
+  s.kind = UpdateSourceKind::GitHub;
+  s.repo = repo.empty() ? UPDATE_REPO : repo;
+  s.check_url = std::string("https://github.com/") + s.repo + "/releases/latest";
+  s.api_base = std::string("https://api.github.com/repos/") + s.repo + "/releases/tags/";
+  return s;
+}
+
+UpdateSource gitee_source(const std::string& repo) {
+  UpdateSource s;
+  s.name = "码云";
+  s.kind = UpdateSourceKind::Gitee;
+  s.repo = repo.empty() ? UPDATE_GITEE_REPO : repo;
+  s.check_url = gitee_api_base(s.repo) + "/latest";
+  s.api_base = gitee_api_base(s.repo);
+  return s;
+}
+
+UpdateSource custom_source(const std::string& check_url, const std::string& api_base) {
+  UpdateSource s;
+  s.name = "自定义镜像";
+  s.kind = UpdateSourceKind::Custom;
+  s.check_url = check_url;
+  s.api_base = api_base;
+  return s;
+}
+
+std::string latest_release_tag(const std::string& proxy, const UpdateSource& src) {
   HttpResult r;
   std::string tag;
+  std::string check_url = src.check_url.empty()
+      ? (src.kind == UpdateSourceKind::Gitee ? gitee_api_base(src.repo) + "/latest" : kCheckUrl)
+      : src.check_url;
   for (int attempt = 0; attempt < 3; ++attempt) {
-    r = http_get(kCheckUrl, proxy, 12000, nullptr);
-    tag = tag_from_url(r.location);
-    if (tag.empty()) tag = tag_from_url(r.body);  // 部分代理会把 302 转成 HTML 跳转，退回响应体解析 tag
+    r = http_get(check_url, proxy, 12000, nullptr);
+    if (src.kind == UpdateSourceKind::Gitee && r.ok && !r.body.empty() && r.body[0] == '{') {
+      json j = json::parse(r.body, nullptr, false);
+      if (!j.is_discarded() && j.is_object()) tag = j.value("tag_name", "");
+    } else {
+      tag = tag_from_url(r.location);
+      if (tag.empty()) tag = tag_from_url(r.body);  // 部分代理会把 302 转成 HTML 跳转，退回响应体解析 tag
+    }
     if (!tag.empty() || (r.status != 0 && r.status < 500)) break;
-    log_warn("检查更新遇到临时网络错误，重试中：status=" + std::to_string(r.status));
+    log_warn("检查 " + (src.name.empty() ? "GitHub" : src.name) +
+             " 更新遇到临时网络错误，重试中：status=" + std::to_string(r.status));
   }
-  log_info("检查 GitHub 更新：status=" + std::to_string(r.status) +
+  log_info("检查 " + (src.name.empty() ? "GitHub" : src.name) +
+           " 更新：status=" + std::to_string(r.status) +
            " tag=" + (tag.empty() ? "(无)" : tag));
   return tag;
 }
@@ -223,10 +268,82 @@ bool update_is_newer(const std::string& tag, const std::string& current) {
   return a > b;
 }
 
+// 从码云 Release 资产列表中解析指定文件下载地址与 SHA-256
+void parse_gitee_release(const json& rel, const std::string& tag,
+                         const std::string& repo, UpdateRelease& out,
+                         const std::string& proxy) {
+  out.tag = rel.value("tag_name", tag);
+  out.name = rel.value("name", tag);
+  out.notes = rel.value("body", "");
+  std::string sums_url;
+  for (const char* key : {"assets", "attach_files"}) {
+    if (!rel.contains(key) || !rel[key].is_array()) continue;
+    for (const auto& a : rel[key]) {
+      std::string name = a.value("name", "");
+      std::string url;
+      for (const char* uk : {"browser_download_url", "download_url", "url"}) {
+        std::string u = a.value(uk, "");
+        if (u.rfind("http", 0) == 0) { url = u; break; }
+      }
+      if (url.empty()) {
+        url = std::string("https://gitee.com/") + repo + "/releases/download/" + tag + "/" + name;
+      }
+      std::string digest = a.value("digest", "");
+      if (digest.empty()) digest = a.value("sha256", "");
+      if (name == "PresenceLock_Setup.exe") {
+        out.setup_url = url;
+        if (digest.rfind("sha256:", 0) == 0) out.sha256 = to_lower(digest.substr(7));
+        else if (digest.size() == 64) out.sha256 = to_lower(digest);
+      } else if (name == "SHA256SUMS.txt") {
+        sums_url = url;
+      }
+    }
+  }
+  if (out.setup_url.empty()) {
+    out.setup_url = std::string("https://gitee.com/") + repo +
+                    "/releases/download/" + tag + "/PresenceLock_Setup.exe";
+  }
+  if (out.sha256.empty() && !sums_url.empty()) {
+    // 校验和文件用于在安装前验真，防止下载被篡改
+    auto s = http_get(sums_url, proxy, 12000, nullptr);
+    if (s.ok) out.sha256 = sha256_from_checksums(s.body, "PresenceLock_Setup.exe");
+  }
+}
+
 bool fetch_release_info(const std::string& tag, UpdateRelease& out,
-                        const std::string& proxy) {
+                        const std::string& proxy, const UpdateSource& src) {
   if (tag.empty()) return false;
-  auto r = http_get(std::string(kApiBase) + tag, proxy, 15000, nullptr);
+  if (src.kind == UpdateSourceKind::Gitee) {
+    std::string repo = src.repo.empty() ? UPDATE_GITEE_REPO : src.repo;
+    std::string api = src.api_base.empty() ? gitee_api_base(repo) : src.api_base;
+    auto r = http_get(api, proxy, 15000, nullptr);
+    if (!r.ok || r.body.empty() || (r.body[0] != '[' && r.body[0] != '{')) {
+      log_warn("获取码云 Release 信息失败：status=" + std::to_string(r.status));
+      return false;
+    }
+    json j = json::parse(r.body, nullptr, false);
+    if (j.is_discarded()) return false;
+    json rel;
+    if (j.is_array()) {
+      for (const auto& item : j) {
+        if (item.is_object() && item.value("tag_name", "") == tag) { rel = item; break; }
+      }
+    } else if (j.is_object() && j.value("tag_name", "") == tag) {
+      rel = j;
+    }
+    if (rel.is_null()) {
+      log_warn("码云 Release 列表中未找到 " + tag);
+      return false;
+    }
+    parse_gitee_release(rel, tag, repo, out, proxy);
+    if (out.setup_url.empty() || out.sha256.size() != 64) {
+      log_warn("码云 Release " + tag + " 缺少安装包或有效 SHA-256，拒绝更新");
+      return false;
+    }
+    return true;
+  }
+  std::string api_base = src.api_base.empty() ? kApiBase : src.api_base;
+  auto r = http_get(api_base + tag, proxy, 15000, nullptr);
   if (!r.ok || r.body.empty() || r.body[0] != '{') {
     log_warn("获取 Release 信息失败：status=" + std::to_string(r.status));
     return false;

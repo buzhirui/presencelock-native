@@ -1,4 +1,4 @@
-// PresenceLock 2.1.17 · Native — GitHub Releases 自动更新接口与版本常量声明
+// PresenceLock 2.1.20 · Native — GitHub / 码云双源自动更新接口与版本常量声明
 // 文件：update.h（由 build_native.py / MSVC x64 编译）
 
 #pragma once
@@ -6,10 +6,11 @@
 
 namespace pl {
 
-constexpr const char* UPDATE_VERSION = "2.1.17";
+constexpr const char* UPDATE_VERSION = "2.1.20";
 constexpr const char* UPDATE_REPO = "buzhirui/presencelock-native";
+constexpr const char* UPDATE_GITEE_REPO = "buzhirui/presencelock-native";
 
-// UpdateRelease：GitHub Release 更新信息（版本 tag、安装包与校验和链接）
+// UpdateRelease：Release 更新信息（版本 tag、安装包与校验和链接）
 struct UpdateRelease {
   std::string tag;
   std::string name;
@@ -18,15 +19,34 @@ struct UpdateRelease {
   std::string notes;
 };
 
-// 通过 github.com/releases/latest 的 302 Location 读取最新 tag（不消耗 REST API 配额）
-std::string latest_release_tag(const std::string& proxy = "");
+// UpdateSourceKind：更新源类型（GitHub、码云或自定义镜像）
+enum class UpdateSourceKind { GitHub, Gitee, Custom };
+
+// UpdateSource：单个更新源；check_url 探测最新 tag，api_base 获取 Release 资产
+struct UpdateSource {
+  std::string name;
+  UpdateSourceKind kind = UpdateSourceKind::GitHub;
+  std::string repo;
+  std::string check_url;
+  std::string api_base;
+};
+
+// 构造内置更新源
+UpdateSource github_source(const std::string& repo = UPDATE_REPO);
+UpdateSource gitee_source(const std::string& repo = UPDATE_GITEE_REPO);
+UpdateSource custom_source(const std::string& check_url, const std::string& api_base);
+
+// 从 releases/latest 的 302 Location、响应体或码云 JSON 读取最新 tag
+std::string latest_release_tag(const std::string& proxy = "",
+                               const UpdateSource& src = {});
 
 // 语义化版本比较：仅当 tag 高于当前版本时返回 true
 bool update_is_newer(const std::string& tag, const std::string& current = UPDATE_VERSION);
 
-// 仅在确认有新版本时调用一次 REST API，取安装包 URL 与 SHA-256
+// 仅在确认有新版本时调用一次 Release API，取安装包 URL 与 SHA-256
 bool fetch_release_info(const std::string& tag, UpdateRelease& out,
-                        const std::string& proxy = "");
+                        const std::string& proxy = "",
+                        const UpdateSource& src = {});
 
 // 流式下载并校验 SHA-256（支持 302 重定向与临时错误重试）；失败时删除临时文件
 bool download_and_verify(const std::string& url, const std::string& dest,
