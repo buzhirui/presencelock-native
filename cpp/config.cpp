@@ -1,4 +1,4 @@
-// PresenceLock 2.1.23 · Native — 配置实现：config.json 读写与默认值、显卡/摄像头枚举、游戏进程识别与程序清单规则匹配
+// PresenceLock 2.1.24 · Native — 配置实现：config.json 读写与默认值、显卡/摄像头枚举、游戏进程识别与程序清单规则匹配
 // 文件：config.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "config.h"
@@ -537,33 +537,121 @@ bool wildcard_match_i(const std::string& text, const std::string& pattern) {
 
 }  // namespace
 
-// 用户自定义游戏模式程序：action=pause 暂停指定范围；action=keep 保持检测（排除内置误判）
-// match 支持 exe 名精确匹配、路径片段、以 \ 结尾的目录前缀、以及 * / ? 通配符；keep 优先于 pause
-// scope 仅对 pause 有意义：camera=停推理并释放摄像头，timer=冻结锁屏计时；缺省视为两者全选
-RuleMatch evaluate_process_rules(const std::string& path,  // 规则缺省 action 视为 pause，缺省 scope 视为 camera+timer
-                                 const std::string& exe,
-                                 const json& rules) {
-  RuleMatch out;
-  if (!rules.is_array()) return out;
+// 把路径与 exe 名称规整为小写、统一反斜杠，便于与规则匹配
+std::pair<std::string, std::string> normalize_proc_pair(const std::string& path,
+                                                        const std::string& exe) {
   std::string p = to_lower(path), e = to_lower(exe);
   std::replace(p.begin(), p.end(), '/', '\\');
-  auto hit = [&](const std::string& raw) -> bool {
-    std::string m = to_lower(raw);
-    std::replace(m.begin(), m.end(), '/', '\\');
-    size_t b = m.find_first_not_of(" \t\r\n");
-    size_t t = m.find_last_not_of(" \t\r\n");
-    if (b == std::string::npos) return false;
-    m = m.substr(b, t - b + 1);
-    if (m.empty()) return false;
-    if (m.find('*') != std::string::npos || m.find('?') != std::string::npos) {
-      if (m.find('\\') != std::string::npos) return wildcard_match_i(p, m);
-      return wildcard_match_i(e, m) || wildcard_match_i(p, m);
+  return {p, e};
+}
+
+// match 支持 exe 名精确匹配、路径片段、以 \ 结尾的目录前缀、以及 * / ? 通配符
+bool match_rule_text(const std::string& p, const std::string& e, const std::string& raw) {
+  std::string m = to_lower(raw);
+  std::replace(m.begin(), m.end(), '/', '\\');
+  size_t b = m.find_first_not_of(" \t\r\n");
+  size_t t = m.find_last_not_of(" \t\r\n");
+  if (b == std::string::npos) return false;
+  m = m.substr(b, t - b + 1);
+  if (m.empty()) return false;
+  if (m.find('*') != std::string::npos || m.find('?') != std::string::npos) {
+    if (m.find('\\') != std::string::npos) return wildcard_match_i(p, m);
+    return wildcard_match_i(e, m) || wildcard_match_i(p, m);
+  }
+  if (m.find('\\') != std::string::npos) {
+    if (m.back() == '\\') return p.rfind(m, 0) == 0;
+    return p.find(m) != std::string::npos;
+  }
+  return e == m;
+}
+
+// 判断前台窗口是否独占全屏：无标题栏/边框且覆盖所在显示器整个区域
+// 最大化窗口带标题栏且只覆盖工作区，不会被误判为全屏
+bool is_foreground_fullscreen() {
+  HWND fg = GetForegroundWindow();
+  if (!fg || fg == GetDesktopWindow() || !IsWindowVisible(fg)) return false;
+  LONG_PTR style = GetWindowLongPtrW(fg, GWL_STYLE);
+  if (style & (WS_CAPTION | WS_THICKFRAME | WS_DLGFRAME)) return false;
+  RECT wr{};
+  if (!GetWindowRect(fg, &wr)) return false;
+  HMONITOR mon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+  MONITORINFO mi{};
+  mi.cbSize = sizeof(mi);
+  if (!GetMonitorInfoW(mon, &mi)) return false;
+  const RECT& mr = mi.rcMonitor;
+  constexpr int kTolerance = 8;
+  return wr.left <= mr.left + kTolerance && wr.top <= mr.top + kTolerance &&
+         wr.right >= mr.right - kTolerance && wr.bottom >= mr.bottom - kTolerance;
+}
+
+// 枚举当前运行的进程（路径与 exe 名，统一小写），1 秒内复用缓存
+void list_running_processes(std::vector<std::pair<std::string, std::string>>& out) {
+  static std::vector<std::pair<std::string, std::string>> cache;
+  static double cache_at = 0.0;
+  double now = monotonic_sec();
+  if (now - cache_at < 1.0) { out = cache; return; }
+  cache_at = now;
+  cache.clear();
+  HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snap == INVALID_HANDLE_VALUE) { out = cache; return; }
+  PROCESSENTRY32W pe{};
+  pe.dwSize = sizeof(pe);
+  if (Process32FirstW(snap, &pe)) {
+    do {
+      std::wstring exe(pe.szExeFile);
+      if (exe.empty()) continue;
+      std::wstring path = exe;
+      HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+      if (h) {
+        wchar_t buf[1024]{};
+        DWORD sz = 1024;
+        if (QueryFullProcessImageNameW(h, 0, buf, &sz) && sz > 0) path.assign(buf, sz);
+        CloseHandle(h);
+      }
+      cache.push_back(normalize_proc_pair(to_utf8(path), to_utf8(exe)));
+    } while (Process32NextW(snap, &pe));
+  }
+  CloseHandle(snap);
+  out = cache;
+}
+
+// 规则清单中是否存在「只要在运行就触发」的规则，用于按需枚举进程
+bool has_running_trigger(const json& rules) {
+  if (!rules.is_array()) return false;
+  for (const auto& r : rules) {
+    if (r.is_object() && to_lower(r.value("trigger", "focus")) == "running") return true;
+  }
+  return false;
+}
+
+// 规则清单中是否存在「必须全屏才触发」的规则，用于按需检测全屏状态
+bool has_fullscreen_trigger(const json& rules) {
+  if (!rules.is_array()) return false;
+  for (const auto& r : rules) {
+    if (r.is_object() && to_lower(r.value("trigger", "focus")) == "fullscreen") return true;
+  }
+  return false;
+}
+
+// 用户自定义游戏模式程序：action=pause 暂停指定范围；action=keep 保持检测（排除内置误判）
+// trigger 决定命中条件：focus 只要前台焦点（缺省兼容旧规则）、fullscreen 必须全屏、running 只要在运行
+// scope 仅对 pause 有意义：camera=停推理并释放摄像头，timer=冻结锁屏计时；缺省视为两者全选
+RuleMatch evaluate_process_rules(const RuleContext& ctx, const json& rules) {
+  RuleMatch out;
+  if (!rules.is_array()) return out;
+  const auto fg = normalize_proc_pair(ctx.fg_path, ctx.fg_exe);
+  auto trigger_ok = [&](const json& r) -> bool {
+    std::string trig = to_lower(r.value("trigger", "focus"));
+    const std::string raw = r.value("match", "");
+    if (trig == "running") {
+      for (const auto& proc : ctx.running) {
+        if (match_rule_text(proc.first, proc.second, raw)) return true;
+      }
+      return false;
     }
-    if (m.find('\\') != std::string::npos) {
-      if (m.back() == '\\') return p.rfind(m, 0) == 0;
-      return p.find(m) != std::string::npos;
-    }
-    return e == m;
+    if (!ctx.has_foreground) return false;
+    if (trig == "fullscreen" && !ctx.fg_fullscreen) return false;
+    return match_rule_text(fg.first, fg.second, raw);
   };
   auto scope_of = [](const json& r) -> std::pair<bool, bool> {
     if (!r.contains("scope") || !r["scope"].is_array()) return {true, true};
@@ -580,7 +668,7 @@ RuleMatch evaluate_process_rules(const std::string& path,  // 规则缺省 actio
 
   for (const auto& r : rules) {
     if (!r.is_object()) continue;
-    if (r.value("action", "") == "keep" && hit(r.value("match", ""))) {
+    if (r.value("action", "") == "keep" && trigger_ok(r)) {
       out.action = "keep";
       return out;
     }
@@ -589,7 +677,7 @@ RuleMatch evaluate_process_rules(const std::string& path,  // 规则缺省 actio
     if (!r.is_object()) continue;
     // 界面已简化为「程序清单」：缺省 action 即视为暂停检测；旧规则 action=pause 继续兼容
     if (r.value("action", "pause") == "keep") continue;
-    if (hit(r.value("match", ""))) {
+    if (trigger_ok(r)) {
       auto sc = scope_of(r);
       out.action = "pause";
       out.pause_camera |= sc.first;
@@ -597,6 +685,19 @@ RuleMatch evaluate_process_rules(const std::string& path,  // 规则缺省 actio
     }
   }
   return out;
+}
+
+// 兼容仅前台焦点的旧调用（规则缺省 trigger=focus 时行为保持一致）
+RuleMatch evaluate_process_rules(const std::string& path,
+                                 const std::string& exe,
+                                 const json& rules) {
+  RuleContext ctx;
+  if (!path.empty() || !exe.empty()) {
+    ctx.has_foreground = true;
+    ctx.fg_path = path;
+    ctx.fg_exe = exe;
+  }
+  return evaluate_process_rules(ctx, rules);
 }
 
 std::string match_custom_process_rule(const std::string& path,
@@ -610,7 +711,13 @@ bool is_game_foreground(const json& rules) {
   std::wstring wp, we;
   if (!foreground_process(wp, we)) return false;
   std::string p = to_utf8(wp), e = to_utf8(we);
-  RuleMatch rm = evaluate_process_rules(p, e, rules);
+  RuleContext ctx;
+  ctx.has_foreground = true;
+  ctx.fg_path = p;
+  ctx.fg_exe = e;
+  ctx.fg_fullscreen = is_foreground_fullscreen();
+  if (has_running_trigger(rules)) list_running_processes(ctx.running);
+  RuleMatch rm = evaluate_process_rules(ctx, rules);
   if (rm.action == "keep") {
     static std::string last_keep;
     if (e != last_keep) {
@@ -768,15 +875,42 @@ std::vector<std::string> list_physical_gpus() {
   return out;
 }
 
-// 判断显卡名称是否属于独立显卡（NVIDIA / AMD / 非 Intel、Microsoft 的 PCI 显卡）
+// 判断显卡名称是否属于独立显卡：逐厂商区分核显与独显，避免 AMD Radeon 核显被误判成独显
+// 无独显设备不应看到 YOLOv8s（dgpu）选项与推荐
 bool is_discrete_gpu(const std::string& name) {
   std::string low = to_lower(name);
-  return low.find("nvidia") != std::string::npos ||
-         low.find("rtx") != std::string::npos ||
-         low.find("geforce") != std::string::npos ||
-         low.find("radeon") != std::string::npos ||
-         (low.find("intel") == std::string::npos &&
-          low.find("microsoft") == std::string::npos);
+  if (low.find("microsoft") != std::string::npos ||
+      low.find("basic render") != std::string::npos ||
+      low.find("swiftshader") != std::string::npos) return false;
+  // Intel：仅带独立型号后缀的 Arc（A770/A750/B580 等）算独显，其余 UHD/HD/Iris/Arc 核显均不算
+  if (low.find("intel") != std::string::npos) {
+    static const char* kIntelArcDiscrete[] = {
+        "a770", "a750", "a580", "a380", "a310", "b580", "b570"};
+    if (low.find("arc") == std::string::npos) return false;
+    for (const char* m : kIntelArcDiscrete) {
+      if (low.find(m) != std::string::npos) return true;
+    }
+    return false;
+  }
+  // NVIDIA 消费级/专业卡均为独显
+  if (low.find("nvidia") != std::string::npos ||
+      low.find("geforce") != std::string::npos ||
+      low.find("quadro") != std::string::npos ||
+      low.find("rtx") != std::string::npos) return true;
+  // AMD：Radeon Graphics / Vega / 数字+M 后缀为核显；RX / R9 / R7 / Pro 型号为独显
+  if (low.find("radeon") != std::string::npos ||
+      low.find("amd") != std::string::npos) {
+    if (low.find("vega") != std::string::npos) return false;
+    if (low.find("graphics") != std::string::npos) {
+      return low.find("rx ") != std::string::npos ||
+             low.find("r9 ") != std::string::npos ||
+             low.find("r7 ") != std::string::npos ||
+             low.find("pro ") != std::string::npos;
+    }
+    return true;
+  }
+  // 其余未知适配器保守视为非独显，避免向无独显设备推荐高精度模型
+  return false;
 }
 
 static const wchar_t* kRunValue = L"com.presencelock.app";

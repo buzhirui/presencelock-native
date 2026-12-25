@@ -1,4 +1,4 @@
-// PresenceLock 2.1.23 · Native — 前端脚本：window.pl 桥接、配置与状态同步、检测组合/游戏模式/留样/关于页交互
+// PresenceLock 2.1.24 · Native — 前端脚本：window.pl 桥接、配置与状态同步、检测组合/游戏模式/留样/关于页交互
 // 文件：renderer.js（由 WebView2 加载，通过 window.pl 与 C++ 宿主通信）
 
 const $ = (id) => document.getElementById(id);
@@ -21,24 +21,37 @@ let reviewIndex = -1;
 let reviewView = 'raw';
 
 const PRESETS = [
-  { id: 'balanced', label: '均衡 · 少误判', short: '均衡',
-    hint: 'YOLO + YuNet 双通道 AND · 误报低、CPU 占用最低',
-    needs: [], face_model: 'yunet', pose: false },
+  { id: 'core_only', label: '仅核心 · 最轻量', short: '仅核心',
+    hint: '仅 YOLO 核心人体模型 · 停用辅助人脸/姿态通道，CPU 占用最低',
+    needs: [], face_model: 'yunet', face: false, pose: false },
+  { id: 'balanced', label: '均衡 · YuNet 双通道', short: '均衡',
+    hint: 'YOLO + YuNet 内置人脸双通道 AND · 误报低',
+    needs: [], face_model: 'yunet', face: true, pose: false },
   { id: 'face_enhanced', label: '人脸增强 · SCRFD', short: '人脸增强',
     hint: 'YOLO + SCRFD 双通道 AND · 侧脸 / 小脸 / 遮挡更准',
-    needs: ['scrfd'], face_model: 'scrfd', pose: false },
+    needs: ['scrfd'], face_model: 'scrfd', face: true, pose: false },
   { id: 'pose_guard', label: '姿态兜底 · 骨架确认', short: '姿态兜底',
     hint: 'YOLO + YuNet + 姿态骨架 · 背身 / 半遮挡时用人骨架确认',
-    needs: ['pose'], face_model: 'yunet', pose: true },
+    needs: ['pose'], face_model: 'yunet', face: true, pose: true },
   { id: 'high_recall', label: '高召回 · 全增强', short: '高召回',
     hint: 'YOLO + SCRFD + 姿态骨架 · 抗背身 / 侧脸，召回最高',
-    needs: ['scrfd', 'pose'], face_model: 'scrfd', pose: true },
+    needs: ['scrfd', 'pose'], face_model: 'scrfd', face: true, pose: true },
 ];
 
 // 检测组合 ID 对应的中文名称
 function presetLabel(id) {
   const p = PRESETS.find((x) => x.id === id);
-  return p ? p.label : (id || '均衡');
+  return p ? p.label : (id || '仅核心');
+}
+
+// 程序清单每条规则的触发条件（focus=只要焦点 / fullscreen=必须全屏 / running=只要在运行）
+const TRIGGERS = [
+  { id: 'focus', label: '只要焦点' },
+  { id: 'fullscreen', label: '必须全屏' },
+  { id: 'running', label: '只要在运行' },
+];
+function normalizeTrigger(v) {
+  return TRIGGERS.some((t) => t.id === v) ? v : 'focus';
 }
 
 // 向 C++ 宿主发送一条 window.pl 命令
@@ -97,20 +110,23 @@ function syncIRRow() {
   setSwitch($('c-use-ir'), supported && !!cfg.use_ir);
 }
 
-// 根据物理显卡数量同步推理设备选择项
+// 根据物理显卡与已选模型同步推理设备选择项；仅有 CPU 时隐藏整个选项
 function syncGPURow() {
   const row = $('gpu-row');
   if (!row) return;
-  row.hidden = false;
   const list = Array.isArray(gpus) ? gpus : [];
   const discrete = list.find((g) => g.discrete);
   const integrated = list.find((g) => !g.discrete);
-  const opts = [{ v: 'auto', t: '自动（系统默认）' }];
   const installed = Array.isArray(cfg.installed_models) ? cfg.installed_models : null;
   const has = (k) => !installed || !installed.length || installed.includes(k);
+  // 没有可用的 GPU 推理档位（无显卡或仅 CPU 模型）时隐藏推理设备选项
+  const hasGpuOption = (has('dgpu') && !!discrete) || (has('igpu') && !!integrated);
+  row.hidden = !hasGpuOption;
+  if (row.hidden) return;
+  const opts = [{ v: 'auto', t: '自动（系统默认）' }];
   if (has('dgpu') && discrete) opts.push({ v: 'dgpu', t: `独显 · ${discrete.name}` });
   if (has('igpu') && integrated) opts.push({ v: 'igpu', t: `集显 · ${integrated.name}` });
-  if (has('cpu')) opts.push({ v: 'cpu', t: 'CPU 处理器' });
+  opts.push({ v: 'cpu', t: 'CPU 处理器' });
   const sel = $('s-gpu');
   sel.innerHTML = '';
   for (const o of opts) {
@@ -125,7 +141,7 @@ function syncGPURow() {
   $('v-gpu').textContent = sel.selectedOptions[0].textContent.split(' · ')[0];
 }
 
-// 按已安装模型同步检测组合选项与提示文案
+// 按已安装模型同步检测组合选项与提示文案；仅核心模型时也保留「仅核心」选项
 function syncPresetRow() {
   const row = $('preset-row');
   if (!row || !cfg || !cfg.detectors) return;
@@ -141,27 +157,31 @@ function syncPresetRow() {
   }
   const fm = cfg.face_model === 'scrfd' ? 'scrfd' : 'yunet';
   const pose = !!cfg.detectors.POSE;
-  const cur = fm === 'scrfd' && pose ? 'high_recall'
+  const face = !!cfg.detectors.FACE;
+  const fromFlags = fm === 'scrfd' && pose ? 'high_recall'
     : fm === 'scrfd' ? 'face_enhanced'
-    : pose ? 'pose_guard' : 'balanced';
-  const active = avail.some((p) => p.id === cur) ? cur : 'balanced';
+    : pose && face ? 'pose_guard'
+    : face ? 'balanced' : 'core_only';
+  const cur = cfg.model_preset && avail.some((p) => p.id === cfg.model_preset)
+    ? cfg.model_preset : fromFlags;
+  const active = avail.some((p) => p.id === cur) ? cur : avail[0].id;
   sel.value = active;
   const p = avail.find((x) => x.id === active) || PRESETS[0];
   $('v-preset').textContent = p.short;
   $('preset-hint').textContent = p.hint;
   const faceLbl = $('face-model-lbl');
-  if (faceLbl) faceLbl.textContent = fm === 'scrfd' ? 'SCRFD 人脸' : 'YuNet 人脸';
-  row.hidden = avail.length < 2;
+  if (faceLbl) faceLbl.textContent = p.face ? (fm === 'scrfd' ? 'SCRFD 人脸' : 'YuNet 人脸') : '仅 YOLO 核心';
+  row.hidden = avail.length === 0;
 }
 
 let recentProcs = [];
 
-// 读取并规范化程序清单规则（仅保留 match 字段）
+// 读取并规范化程序清单规则（保留 match 与每程序独立的 trigger 触发条件）
 function getRules() {
   const r = cfg && cfg.process_rules;
   if (!Array.isArray(r)) return [];
   return r.filter((x) => x && typeof x.match === 'string' && x.match.trim())
-          .map((x) => ({ match: x.match.trim() }));
+          .map((x) => ({ match: x.match.trim(), trigger: normalizeTrigger(x.trigger) }));
 }
 
 // 生成程序清单规则的错误/提示文案
@@ -254,6 +274,20 @@ function renderRules() {
     tx.append(nm, pa);
     prog.append(ruleIcon(short), tx);
 
+    const trig = document.createElement('select');
+    trig.className = 'select rule-trigger';
+    trig.title = '触发条件';
+    for (const t of TRIGGERS) {
+      const o = document.createElement('option');
+      o.value = t.id; o.textContent = t.label;
+      trig.appendChild(o);
+    }
+    trig.value = normalizeTrigger(r.trigger);
+    trig.onchange = () => {
+      const next = getRules();
+      if (next[idx]) { next[idx].trigger = normalizeTrigger(trig.value); saveRules(next); }
+    };
+
     const ops = document.createElement('div');
     ops.className = 'rule-ops';
     const del = document.createElement('button');
@@ -264,7 +298,7 @@ function renderRules() {
       saveRules(next);
     };
     ops.append(del);
-    row.append(chk, prog, ops);
+    row.append(chk, prog, trig, ops);
     list.appendChild(row);
   });
 }
@@ -321,10 +355,11 @@ async function loadRecentProcs() {
   renderRecentProcs();
 }
 
-// 打开添加程序弹窗
-function openRuleModal() {
+// 打开添加程序弹窗（可同时指定该程序的触发条件）
+function openRuleModal(trigger = 'focus') {
   $('rule-modal-title').textContent = '添加程序';
   $('rule-match').value = '';
+  $('rule-trigger').value = normalizeTrigger(trigger);
   $('rule-modal-tip').textContent = '';
   $('rule-modal').hidden = false;
   loadRecentProcs();
@@ -344,12 +379,15 @@ function saveRuleModal() {
     $('rule-match').focus();
     return;
   }
+  const trigger = normalizeTrigger($('rule-trigger').value);
   const next = getRules();
   const i = next.findIndex((x) => x.match.toLowerCase() === m.toLowerCase());
-  if (i < 0) next.push({ match: m });
+  if (i < 0) next.push({ match: m, trigger });
+  else next[i].trigger = trigger;
   saveRules(next);
   closeRuleModal();
-  ruleTip(`已添加：${m}，运行时暂停检测`);
+  const t = TRIGGERS.find((x) => x.id === trigger);
+  ruleTip(`已添加：${m}（${t ? t.label : trigger}）`);
 }
 
 // 刷新滑块已填充部分的高亮样式
@@ -1049,11 +1087,17 @@ function bindEvents() {
     if (!p) return;
     cfg.model_preset = p.id;
     cfg.face_model = p.face_model;
+    cfg.detectors.FACE = p.face;
+    cfg.detectors.PROFILE = p.face;
+    cfg.detectors.UPPER = p.face;
     cfg.detectors.POSE = p.pose;
     $('v-preset').textContent = p.short;
     $('preset-hint').textContent = p.hint;
+    const faceLbl = $('face-model-lbl');
+    if (faceLbl) faceLbl.textContent = p.face ? (p.face_model === 'scrfd' ? 'SCRFD 人脸' : 'YuNet 人脸') : '仅 YOLO 核心';
     patchConfig({ model_preset: p.id, face_model: p.face_model,
-                  detectors: { POSE: p.pose } });
+                  detectors: { FACE: p.face, PROFILE: p.face,
+                               UPPER: p.face, POSE: p.pose } });
   };
   $('s-game-mode').onchange = () => {
     const gm = $('s-game-mode').value;
@@ -1062,7 +1106,7 @@ function bindEvents() {
     patchConfig({ game_mode: gm });
   };
 
-  $('btn-rule-add').onclick = () => openRuleModal(-1);
+  $('btn-rule-add').onclick = () => openRuleModal('focus');
   $('btn-rule-close').onclick = closeRuleModal;
   $('btn-rule-cancel').onclick = closeRuleModal;
   $('btn-rule-save').onclick = saveRuleModal;
@@ -1098,9 +1142,9 @@ function bindEvents() {
       if (res && res.ok && res.exe) {
         const m = res.exe;
         const next = getRules().filter((r) => r.match.toLowerCase() !== m.toLowerCase());
-        next.push({ match: m });
+        next.push({ match: m, trigger: 'focus' });
         saveRules(next);
-        ruleTip(`已记住：${m}`);
+        ruleTip(`已记住：${m}（默认只要焦点即触发，可在列表中调整）`);
       } else {
         ruleTip('未检测到可记录的外部程序，请先打开目标程序再点此按钮');
       }

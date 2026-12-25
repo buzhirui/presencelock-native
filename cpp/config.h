@@ -1,4 +1,4 @@
-// PresenceLock 2.1.23 · Native — 配置结构与访问器声明：摄像头信息、default/配置路径、样本目录校验与程序规则求值接口
+// PresenceLock 2.1.24 · Native — 配置结构与访问器声明：摄像头信息、default/配置路径、样本目录校验与程序规则求值接口
 // 文件：config.h（由 build_native.py / MSVC x64 编译）
 
 #pragma once
@@ -113,12 +113,30 @@ struct RuleMatch {
   bool pause_camera = false;  // 停推理并释放摄像头
   bool pause_timer = false;   // 冻结锁屏计时
 };
+// 规则求值的运行上下文：前台焦点、是否独占全屏、以及当前运行中的进程列表
+// 触发条件 trigger=focus（缺省，只要焦点）/ fullscreen（必须全屏）/ running（只要在运行）
+struct RuleContext {
+  bool has_foreground = false;
+  std::string fg_path;
+  std::string fg_exe;
+  bool fg_fullscreen = false;
+  std::vector<std::pair<std::string, std::string>> running;  // {path, exe}，已小写并统一为反斜杠
+};
+RuleMatch evaluate_process_rules(const RuleContext& ctx, const json& rules);
 RuleMatch evaluate_process_rules(const std::string& path,
                                  const std::string& exe,
                                  const json& rules);
 std::string match_custom_process_rule(const std::string& path,
                                       const std::string& exe,
                                       const json& rules);
+// 判断前台窗口是否独占全屏（无标题栏/边框且覆盖整个显示器）
+bool is_foreground_fullscreen();
+// 枚举当前运行的进程（带 1 秒缓存，避免监控循环频繁枚举）
+void list_running_processes(std::vector<std::pair<std::string, std::string>>& out);
+// 规则清单中是否存在「只要在运行就触发」的规则
+bool has_running_trigger(const json& rules);
+// 规则清单中是否存在「必须全屏才触发」的规则
+bool has_fullscreen_trigger(const json& rules);
 bool is_game_foreground(const json& rules);
 bool is_builtin_game_process(const std::string& path, const std::string& exe);
 void set_wts_session_locked(bool locked);

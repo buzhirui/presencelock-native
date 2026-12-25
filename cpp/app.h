@@ -1,4 +1,4 @@
-// PresenceLock 2.1.23 · Native — 主应用类 App 与前端状态结构 MonitorState 的声明，统筹监控、配置、更新与桥接接口
+// PresenceLock 2.1.24 · Native — 主应用类 App 与前端状态结构 MonitorState 的声明，统筹监控、配置、更新与桥接接口
 // 文件：app.h（由 build_native.py / MSVC x64 编译）
 
 #pragma once
@@ -112,6 +112,8 @@ class App {
   void ack_whats_new();
   // 从「关于」页重新查看最近一次版本说明
   void show_whats_new();
+  // 按本机硬件剔除不可用的模型键，保证至少有一个核心人体模型
+  void normalize_hardware_config();
   // 模型管理：返回全部可选模型与当前已选/已下载状态
   json model_manager_data() const;
   // 模型管理：保存重选模型、动态生效或判断必须重启，返回执行结果
@@ -182,7 +184,7 @@ class App {
   int samples_since_learn_ = 0;
   std::string last_error_;
   json learn_result_;
-  std::string app_version_ = "2.1.23 · Native";
+  std::string app_version_ = "2.1.24 · Native";
   json update_info_ = {{"status", "idle"}, {"tag", ""}, {"message", ""}, {"ready", false}};
   std::string update_setup_path_;
   std::string update_tag_;

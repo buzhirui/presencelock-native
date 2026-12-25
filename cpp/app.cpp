@@ -1,4 +1,4 @@
-// PresenceLock 2.1.23 · Native — 主应用实现：监控主循环、锁屏判定与倒计时、摄像头/游戏模式/更新调度、配置补丁与状态推送
+// PresenceLock 2.1.24 · Native — 主应用实现：监控主循环、锁屏判定与倒计时、摄像头/游戏模式/更新调度、配置补丁与状态推送
 // 文件：app.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "app.h"
@@ -37,7 +37,7 @@ std::vector<std::string> keys_from_json(const json& arr) {
   }
   return out;
 }
-// 从 "2.1.23 · Native" 中取出纯版本号
+// 从 "2.1.24 · Native" 中取出纯版本号
 std::string version_core(const std::string& v) {
   size_t p = v.find_first_not_of("vV");
   if (p == std::string::npos) return "";
@@ -93,11 +93,25 @@ void write_model_bindings(Config& cfg, const std::vector<std::string>& ordered) 
     }
   }
 }
-// 按人脸与姿态通道推导检测组合预设
+// 按人脸与姿态通道推导检测组合预设；既无 SCRFD 也无姿态时对应「仅核心」轻量组合
 std::string preset_from_selection(bool scrfd, bool pose) {
   return scrfd && pose ? "high_recall"
        : scrfd ? "face_enhanced"
-       : pose ? "pose_guard" : "balanced";
+       : pose ? "pose_guard" : "core_only";
+}
+// 按本机硬件剔除不可用的模型键（无独显时剔除 dgpu），并保证至少有一个核心人体模型
+std::vector<std::string> filter_supported_keys(const std::vector<std::string>& keys,
+                                               bool has_dgpu) {
+  std::vector<std::string> out;
+  for (const auto& k : keys) {
+    if (k == "dgpu" && !has_dgpu) continue;
+    if (find_model_spec(k)) out.push_back(k);
+  }
+  if (!has_core_model(out)) {
+    auto rec = recommend_model_keys(has_dgpu);
+    out.insert(out.end(), rec.begin(), rec.end());
+  }
+  return order_model_keys(out);
 }
 }  // namespace
 
@@ -122,6 +136,7 @@ int App::run(bool tray_only, bool startup_delay) {
   collector_ = std::make_unique<SampleCollector>(cfg_.sample_dir);
   dimmer_ = std::make_unique<ScreenDimmer>(cfg_.dim_seconds());
 
+  normalize_hardware_config();  // 无独显设备剔除 dgpu 绑定与设备选择，保留用户规则与留样
   log_info("阶段：创建原生界面");
   ui_ = std::make_unique<Ui>(this);
   ui_->create(GetModuleHandleW(nullptr), tray_only ? SW_HIDE : SW_SHOW);
@@ -301,7 +316,38 @@ void App::start_detection() {
   monitor_loop();
 }
 
-// 首次运行引导：扫描 GPU/摄像头并推送模型清单与推荐方案
+// 硬件迁移：无独显设备不保留 dgpu 模型绑定与设备选择，避免给出不可用的 YOLOv8s 选项
+void App::normalize_hardware_config() {
+  if (has_discrete_gpu()) return;
+  std::lock_guard<std::mutex> lk(cfg_mu_);
+  bool changed = false;
+  auto installed = cfg_.installed_models();
+  auto filtered = filter_supported_keys(installed, false);
+  if (filtered != installed) {
+    cfg_.data["installed_models"] = filtered;
+    write_model_bindings(cfg_, filtered);
+    changed = true;
+  }
+  std::string dev = cfg_.compute_device();
+  if (dev == "dgpu") {
+    std::string next = choose_core_device(filtered, "cpu");
+    cfg_.data["compute_device"] = next;
+    cfg_.data["gpu_pref"] = pref_from_device(next);
+    changed = true;
+  }
+  if (cfg_.data.contains("model_paths") && cfg_.data["model_paths"].is_object() &&
+      cfg_.data["model_paths"].contains("dgpu")) {
+    cfg_.data["model_paths"].erase("dgpu");
+    if (cfg_.data["model_versions"].is_object()) cfg_.data["model_versions"].erase("dgpu");
+    changed = true;
+  }
+  if (changed) {
+    cfg_.save();
+    log_info("本机无独立显卡，已移除 YOLOv8s（独显）绑定并切换到集显/CPU 模型");
+  }
+}
+
+// 首次运行引导：扫描 GPU/摄像头并推送模型清单与推荐方案（无独显时不展示 YOLOv8s）
 void App::start_onboarding() {
   json gpus = json::array();
   bool has_dgpu = has_discrete_gpu();
@@ -315,12 +361,14 @@ void App::start_onboarding() {
   }
   json models = json::array();
   for (const auto& s : model_specs()) {
-    if (s.visible) models.push_back(spec_json(s));
+    if (!s.visible) continue;
+    if (s.key == "dgpu" && !has_dgpu) continue;
+    models.push_back(spec_json(s));
   }
   if (ui_) {
     ui_->push_setup({{"type", "onboarding"},
                      {"gpus", gpus}, {"cameras", cameras},
-                     {"models", models},
+                     {"models", models}, {"has_dgpu", has_dgpu},
                      {"recommended", recommend_model_keys(has_dgpu)},
                      {"catalog_version", model_catalog_version()},
                      {"version", version_core(app_version_)}});
@@ -329,11 +377,9 @@ void App::start_onboarding() {
 
 // 完成首次运行引导：保存所选模型、下载并启动检测
 void App::finish_onboarding(const json& selected) {
-  auto keys = keys_from_json(selected);
+  auto keys = filter_supported_keys(keys_from_json(selected), has_discrete_gpu());
   {
     std::lock_guard<std::mutex> lk(cfg_mu_);
-    // 至少需要一个核心人体模型；未选时按推荐补齐
-    if (!has_core_model(keys)) keys = recommend_model_keys(has_discrete_gpu());
     auto ordered = order_model_keys(keys);
     cfg_.data["installed_models"] = ordered;
     write_model_bindings(cfg_, ordered);
@@ -342,8 +388,12 @@ void App::finish_onboarding(const json& selected) {
     cfg_.data["gpu_pref"] = pref_from_device(core);
     bool scrfd = std::find(ordered.begin(), ordered.end(), "scrfd") != ordered.end();
     bool pose = std::find(ordered.begin(), ordered.end(), "pose") != ordered.end();
+    bool face = scrfd || pose;  // 仅核心组合不启用人脸/姿态辅助通道
     cfg_.data["face_model"] = scrfd ? "scrfd" : "yunet";
     cfg_.data["use_ir"] = false;
+    cfg_.data["detectors"]["FACE"] = face;
+    cfg_.data["detectors"]["PROFILE"] = face;
+    cfg_.data["detectors"]["UPPER"] = face;
     cfg_.data["detectors"]["POSE"] = pose;
     cfg_.data["model_preset"] = preset_from_selection(scrfd, pose);
     cfg_.data["model_catalog_version"] = model_catalog_version();
@@ -424,7 +474,7 @@ void App::ack_whats_new() {
   if (ui_) ui_->push_setup({{"type", "setup_done"}, {"step", "whats_new"}});
 }
 
-// 模型管理：返回全部可选模型规格与当前选择/下载状态
+// 模型管理：返回本机可选模型规格与当前选择/下载状态（无独显不展示 YOLOv8s）
 json App::model_manager_data() const {
   std::vector<std::string> installed;
   std::unordered_set<std::string> have;
@@ -433,12 +483,14 @@ json App::model_manager_data() const {
   installed = cfg_.installed_models();
   have.insert(installed.begin(), installed.end());
   device = cfg_.compute_device();
-  auto rec = recommend_model_keys(has_discrete_gpu());
+  bool has_dgpu = has_discrete_gpu();
+  auto rec = recommend_model_keys(has_dgpu);
   std::unordered_set<std::string> rec_set(rec.begin(), rec.end());
   std::unordered_set<std::string> new_set;
   json new_names = json::array();
   for (const auto& key : new_model_keys()) {
     if (have.count(key)) continue;
+    if (key == "dgpu" && !has_dgpu) continue;
     new_set.insert(key);
     const ModelSpec* s = find_model_spec(key);
     if (s) new_names.push_back(s->title);
@@ -446,6 +498,7 @@ json App::model_manager_data() const {
   json models = json::array();
   for (const auto& s : model_specs()) {
     if (!s.visible) continue;
+    if (s.key == "dgpu" && !has_dgpu) continue;
     json j = spec_json(s);
     j["selected"] = have.count(s.key) > 0;
     j["downloaded"] = model_ready(cfg_, s.key);
@@ -454,13 +507,14 @@ json App::model_manager_data() const {
     models.push_back(j);
   }
   return {{"ok", true}, {"models", models}, {"installed", installed},
-          {"compute_device", device}, {"catalog_version", model_catalog_version()},
+          {"compute_device", device}, {"has_dgpu", has_dgpu},
+          {"catalog_version", model_catalog_version()},
           {"new_models", new_names}};
 }
 
 // 模型管理：保存重选模型；辅助模型动态停用/启用，核心推理设备变更才要求强制重启
 json App::save_model_selection(const json& selected) {
-  auto keys = keys_from_json(selected);
+  auto keys = filter_supported_keys(keys_from_json(selected), has_discrete_gpu());
   if (!has_core_model(keys)) {
     log_warn("模型管理：至少需要选择一个核心人体模型，已忽略本次保存");
     return {{"ok", false}, {"reason", "至少需要选择一个核心人体模型"}};
@@ -486,7 +540,11 @@ json App::save_model_selection(const json& selected) {
     }
     bool scrfd = std::find(ordered.begin(), ordered.end(), "scrfd") != ordered.end();
     bool pose = std::find(ordered.begin(), ordered.end(), "pose") != ordered.end();
+    bool face = scrfd || pose;  // 「仅核心」组合停用全部人脸辅助通道
     cfg_.data["face_model"] = scrfd ? "scrfd" : "yunet";
+    cfg_.data["detectors"]["FACE"] = face;
+    cfg_.data["detectors"]["PROFILE"] = face;
+    cfg_.data["detectors"]["UPPER"] = face;
     cfg_.data["detectors"]["POSE"] = pose;
     preset = preset_from_selection(scrfd, pose);
     cfg_.data["model_preset"] = preset;
@@ -936,21 +994,26 @@ void App::monitor_loop() {
     bool want_cam = (gm_cfg == "always");
     bool want_timer = (gm_cfg == "always");
     if (gm_cfg == "auto") {
+      RuleContext ctx;
       std::wstring wp, we;
       if (foreground_process(wp, we)) {
-        std::string p = to_utf8(wp), e = to_utf8(we);
-        RuleMatch rm = evaluate_process_rules(p, e, proc_rules);  // 用户维护的程序清单优先于内置游戏识别
-        if (rm.action == "keep") {
-          want_cam = false;
-          want_timer = false;
-        } else if (rm.action == "pause") {
-          want_cam = rm.pause_camera;
-          want_timer = rm.pause_timer;
-        } else {
-          bool builtin = is_builtin_game_process(p, e);
-          want_cam = builtin;
-          want_timer = builtin;
-        }
+        ctx.has_foreground = true;
+        ctx.fg_path = to_utf8(wp);
+        ctx.fg_exe = to_utf8(we);
+        if (has_fullscreen_trigger(proc_rules)) ctx.fg_fullscreen = is_foreground_fullscreen();
+      }
+      if (has_running_trigger(proc_rules)) list_running_processes(ctx.running);
+      RuleMatch rm = evaluate_process_rules(ctx, proc_rules);  // 用户维护的程序清单优先于内置游戏识别
+      if (rm.action == "keep") {
+        want_cam = false;
+        want_timer = false;
+      } else if (rm.action == "pause") {
+        want_cam = rm.pause_camera;
+        want_timer = rm.pause_timer;
+      } else {
+        bool builtin = ctx.has_foreground && is_builtin_game_process(ctx.fg_path, ctx.fg_exe);
+        want_cam = builtin;
+        want_timer = builtin;
       }
     }
     double gm_now = monotonic_sec();

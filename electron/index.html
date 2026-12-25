@@ -136,7 +136,7 @@
           <div class="setting-item">
             <div class="setting-row"><label for="s-preset">检测组合</label><span class="value" id="v-preset">均衡</span></div>
             <select class="select" id="s-preset"></select>
-            <div class="hint" id="preset-hint">YOLO + YuNet 双通道 AND，减少误判，CPU 占用最低</div>
+            <div class="hint" id="preset-hint">仅 YOLO 核心人体模型 · 停用辅助人脸/姿态通道，CPU 占用最低</div>
           </div>
         </div>
 
@@ -197,11 +197,11 @@
           <button class="btn danger" id="btn-rule-del-sel" type="button" disabled>删除所选</button>
         </div>
         <div class="rule-table">
-          <div class="rule-table-head"><input type="checkbox" id="rule-select-all" aria-label="全选" /><span>程序</span><span>操作</span></div>
+          <div class="rule-table-head"><input type="checkbox" id="rule-select-all" aria-label="全选" /><span>程序</span><span>触发条件</span><span>操作</span></div>
           <div class="rule-list" id="rule-list"></div>
         </div>
         <div class="hint" id="rule-tip" hidden></div>
-        <div class="hint">清单中的程序运行时，暂停推理并释放摄像头、冻结锁屏计时。</div>
+        <div class="hint">每个程序可单独选择触发条件：只要焦点 / 必须全屏 / 只要在运行（含后台）。命中后暂停推理并释放摄像头、冻结锁屏计时。</div>
       </div>
     </section>
 
@@ -282,7 +282,7 @@
         </div>
         <div class="divider"></div>
         <div class="model-list" id="model-manager-list"></div>
-        <div class="hint" id="model-manager-tip">至少保留一个核心人体模型；取消勾选仅停用该模型，不会删除已下载文件。保存并应用后立即生效并同步检测组合；仅当切换核心推理设备（独显 / 集显 / CPU）时会弹窗重启程序。带「新版新增」标记的模型是新版程序新增的可选模型。</div>
+        <div class="hint" id="model-manager-tip">至少保留一个核心人体模型；仅在检测到独立显卡时显示 YOLOv8s。取消勾选仅停用该模型，不会删除已下载文件；取消全部辅助模型后，检测组合会自动切换为「仅核心 · 最轻量」。保存并应用后立即生效；仅当切换核心推理设备（独显 / 集显 / CPU）时会弹窗重启程序。带「新版新增」标记的模型是新版程序新增的可选模型。</div>
       </div>
     </section>
 
@@ -291,7 +291,7 @@
         <div class="card-title">关于 PresenceLock</div>
         <div class="card-sub">摄像头存在检测 · 持续无人自动锁屏</div>
         <div class="divider"></div>
-        <div class="kv"><span>版本</span><span id="about-version">2.1.23 · Native</span></div>
+        <div class="kv"><span>版本</span><span id="about-version">2.1.24 · Native</span></div>
         <div class="kv"><span>判定规则</span><span>YOLOv8 + 人脸 / 姿态双通道确认（AND）</span></div>
         <div class="kv"><span>模型</span><span id="about-model">models/yolov8n.onnx</span></div>
         <div class="kv"><span>配置文件</span><span id="about-config">程序目录/config.json</span></div>
@@ -327,6 +327,14 @@
           <input class="input" id="rule-match" type="text" placeholder="输入程序路径，如 D:/Games/mygame/mygame.exe" spellcheck="false" />
           <button class="btn primary" id="btn-rule-browse" type="button">选择程序</button>
         </div>
+      </div>
+      <div class="modal-field">
+        <div class="modal-label">触发条件</div>
+        <select class="select" id="rule-trigger">
+          <option value="focus">只要焦点在程序上就触发（默认）</option>
+          <option value="fullscreen">必须全屏才触发</option>
+          <option value="running">只要在运行就触发（含后台）</option>
+        </select>
       </div>
       <div class="recent-head">
         <span>最近运行的程序</span>

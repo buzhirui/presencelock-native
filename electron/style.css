@@ -1,4 +1,4 @@
-/* PresenceLock 2.1.23 · Native — 主界面样式表：深浅色卡片布局、侧栏、滑块、胶囊开关与全屏自适应 */
+/* PresenceLock 2.1.24 · Native — 主界面样式表：深浅色卡片布局、侧栏、滑块、胶囊开关与全屏自适应 */
 /* 文件：style.css */
 
 :root {
@@ -343,7 +343,7 @@ body {
 .wl-toolbar { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
 .rule-table { border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
 .rule-table-head, .rule-row {
-  display: grid; grid-template-columns: 24px minmax(0, 1fr) 92px;
+  display: grid; grid-template-columns: 24px minmax(0, 1fr) 128px 62px;
   align-items: center; gap: 8px; padding: 6px 9px; font-size: 11px;
 }
 .rule-table-head {
@@ -367,6 +367,7 @@ body {
 .rule-prog-text { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .rule-prog-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .rule-prog-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: var(--muted); }
+.rule-trigger { width: 100%; padding: 3px 5px; font-size: 10px; }
 .rule-ops { display: flex; gap: 6px; }
 .rule-ops .btn { padding: 2px 7px; font-size: 10px; }
 

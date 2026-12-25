@@ -1,4 +1,4 @@
-// PresenceLock 2.1.23 · Native — 综合存在检测器实现：按预设装配 YOLO/人脸/姿态/HOG 通道并做 AND 融合判定
+// PresenceLock 2.1.24 · Native — 综合存在检测器实现：按预设装配 YOLO/人脸/姿态/HOG 通道并做 AND 融合判定
 // 文件：detector.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "detector.h"
@@ -29,12 +29,20 @@ bool PersonDetector::configure(const Config& cfg) {
   min_neighbors_ = cfg.min_neighbors();
   use_hog_ = cfg.detector_enabled("BODY");
   compute_device_ = cfg.compute_device();
-  face_gpu_ready_ = load_face(cfg);
+  channel_flags_.clear();
+  if (cfg.data.contains("detectors") && cfg.data["detectors"].is_object()) {
+    for (auto it = cfg.data["detectors"].begin(); it != cfg.data["detectors"].end(); ++it) {
+      channel_flags_[it.key()] = it.value().is_boolean() && it.value().get<bool>();
+    }
+  }
+  // 「仅核心」组合关闭全部人脸通道时不加载任何人脸模型/级联，最大化节省 CPU
+  bool face_on = enabled("FACE") || enabled("PROFILE") || enabled("UPPER");
+  cascades_.clear();
+  face_gpu_ready_ = face_on && load_face(cfg);
   if (face_gpu_ready_) {
-    cascades_.clear();
     log_info("人脸推理后端：" + FaceRuntime::instance().backend() +
              "（" + (face_kind_ == "scrfd" ? "SCRFD" : "YuNet") + "）");
-  } else {
+  } else if (face_on) {
     load_cascades(assets_dir());
     log_warn("ONNX 人脸模型不可用，回退 CPU Haar 级联");
   }
@@ -120,8 +128,10 @@ std::vector<std::string> PersonDetector::enabled_keys() const {
   return out;
 }
 
-// 读取存在检测总开关
+// 读取存在检测总开关：配置中显式关闭的通道直接停用
 bool PersonDetector::enabled(const std::string& key) const {
+  auto flag = channel_flags_.find(key);
+  if (flag != channel_flags_.end() && !flag->second) return false;
   if (key == "YOLO") return YoloRuntime::instance().ready();
   if (key == "BODY") return use_hog_ && hog_ready_;
   if (key == "POSE") return pose_ready_;
@@ -314,7 +324,7 @@ JudgeResult PersonDetector::judge(const std::unordered_map<std::string, int>& co
     }
   } else {
     jr.person = yolo_hit > 0 || !legacy_hits.empty();
-    jr.gate = "单组模式（另一组已关闭）";
+    jr.gate = yolo_on ? "仅核心（YOLO）" : "单组模式（另一组已关闭）";
   }
   return jr;
 }

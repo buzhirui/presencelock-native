@@ -1,4 +1,4 @@
-// PresenceLock 2.1.23 · Native — 综合存在检测器 PersonDetector 与判定结果结构声明
+// PresenceLock 2.1.24 · Native — 综合存在检测器 PersonDetector 与判定结果结构声明
 // 文件：detector.h（由 build_native.py / MSVC x64 编译）
 
 #pragma once
@@ -59,6 +59,8 @@ class PersonDetector {
   bool load_face(const Config& cfg);
   // 加载姿态骨架模型
   bool load_pose(const Config& cfg);
+  // 各检测通道的启用开关（来自 detectors 配置，支持「仅核心」关闭人脸/姿态辅助）
+  std::map<std::string, bool> channel_flags_;
   bool face_gpu_ready_ = false;
   bool pose_ready_ = false;
   std::string face_kind_ = "yunet";

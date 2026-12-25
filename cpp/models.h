@@ -1,4 +1,4 @@
-// PresenceLock 2.1.23 · Native — 程序适配模型清单与按需下载接口
+// PresenceLock 2.1.24 · Native — 程序适配模型清单与按需下载接口
 // 文件：models.h（由 build_native.py / MSVC x64 编译）
 
 #pragma once
