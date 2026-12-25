@@ -124,7 +124,7 @@ def main():
     # 始终以本次安装包为准刷新校验和，避免重编译后沿用旧 SHA256SUMS.txt
     setup = Path("dist/PresenceLock_Setup.exe")
     sums = Path("dist/SHA256SUMS.txt")
-    if setup.is_file() and sums.is_file() and setup.name in [Path(f).name for f in args.files]:
+    if setup.is_file() and setup.name in [Path(f).name for f in args.files]:
         regenerate_checksums(setup, sums)
 
     release_id = ensure_release(args.repo, args.tag, token, args.branch)
