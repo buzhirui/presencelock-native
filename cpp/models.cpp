@@ -1,4 +1,4 @@
-// PresenceLock 2.1.8 · Native — 首次运行按需下载模型（安装器不再联网下载模型）
+// PresenceLock 2.1.9 · Native — 首次运行按需下载模型（安装器不再联网下载模型）
 // 文件：models.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "models.h"

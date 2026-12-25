@@ -1,4 +1,4 @@
-// PresenceLock 2.1.8 · Native — WebView2 宿主实现：本地 HTTPS 资源映射、window.pl 双向消息桥接、托盘菜单与窗口消息循环
+// PresenceLock 2.1.9 · Native — WebView2 宿主实现：本地 HTTPS 资源映射、window.pl 双向消息桥接、托盘菜单与窗口消息循环
 // 文件：ui.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "ui.h"

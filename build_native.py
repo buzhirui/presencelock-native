@@ -229,6 +229,16 @@ def main():
     for fn in sorted(os.listdir(assets)):
         if fn.endswith((".xml", ".onnx")):
             entries.append(("PresenceLock/assets/" + fn, os.path.join(assets, fn)))
+    # 随程序附带 VC++ 2015-2022 x64 运行库（app-local 部署）：
+    # opencv_world4100.dll 与 onnxruntime.dll 动态依赖这些 CRT，
+    # 干净系统（如 winget 校验沙箱）未必预装 VC++ Redist，缺少会导致 0xC0000135。
+    sys32 = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+    for dll in ("msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll",
+                "vcruntime140.dll", "vcruntime140_1.dll", "concrt140.dll"):
+        src = os.path.join(sys32, dll)
+        if not os.path.isfile(src):
+            raise SystemExit(f"缺少 VC++ 运行库 {src}，请先安装 Microsoft Visual C++ 2015-2022 Redistributable (x64)")
+        entries.append(("PresenceLock/" + dll, src))
     with zipfile.ZipFile(payload, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         for arc, src in entries:
             z.write(src, arc)

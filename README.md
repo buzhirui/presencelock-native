@@ -68,6 +68,7 @@ PresenceLock_Setup.exe --install-dir "D:\App" --no-gui  # 静默覆盖安装
 
 ## 版本
 
+- `2.1.9 · Native`：随程序附带 VC++ 运行库，修复干净系统上缺少 `MSVCP140.dll` 导致无法启动的问题
 - `2.1.8 · Native`：模型改为程序首次运行按需下载、卸载入口强制静默，适配 winget 无人值守安装校验
 - `2.1.7 · Native`：关于页增加 GitHub 项目主页链接与浏览器打开桥接
 - `2.1.6 · Native`：补齐全部方法注释与关键逻辑行内注释

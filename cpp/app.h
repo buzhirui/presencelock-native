@@ -1,4 +1,4 @@
-// PresenceLock 2.1.8 · Native — 主应用类 App 与前端状态结构 MonitorState 的声明，统筹监控、配置、更新与桥接接口
+// PresenceLock 2.1.9 · Native — 主应用类 App 与前端状态结构 MonitorState 的声明，统筹监控、配置、更新与桥接接口
 // 文件：app.h（由 build_native.py / MSVC x64 编译）
 
 #pragma once
@@ -151,7 +151,7 @@ class App {
   int samples_since_learn_ = 0;
   std::string last_error_;
   json learn_result_;
-  std::string app_version_ = "2.1.8 · Native";
+  std::string app_version_ = "2.1.9 · Native";
   json update_info_ = {{"status", "idle"}, {"tag", ""}, {"message", ""}, {"ready", false}};
   std::string update_setup_path_;
   std::string update_tag_;
