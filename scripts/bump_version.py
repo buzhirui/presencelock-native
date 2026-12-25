@@ -19,7 +19,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SKIP_DIRS = {".git", "dist", "_deps", "__pycache__", "winget", "_ui_preview", "build"}
-TEXT_SUFFIXES = {".cpp", ".h", ".py", ".spec", ".html", ".css", ".js", ".md"}
+TEXT_SUFFIXES = {".cpp", ".h", ".py", ".spec", ".html", ".css", ".js", ".md", ".yml"}
 
 VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 
@@ -91,7 +91,10 @@ def main(argv=None):
     else:
         new = f"{m.group(1)}.{m.group(2)}.{int(m.group(3)) + 1}"
     if new == old:
-        raise SystemExit(f"新版本号与当前相同：{old}")
+        # CI 打 v* 标签时会传入 --set <tag版本>；若本地打包已预先升到同一版本，则幂等跳过
+        check_consistency(old)
+        print(f"版本号已与指定版本一致（{old}），跳过升版")
+        return 0
 
     check_consistency(old)
     changed = []
