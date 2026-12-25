@@ -1,4 +1,4 @@
-// PresenceLock 2.1.13 · Native — 主应用实现：监控主循环、锁屏判定与倒计时、摄像头/游戏模式/更新调度、配置补丁与状态推送
+// PresenceLock 2.1.14 · Native — 主应用实现：监控主循环、锁屏判定与倒计时、摄像头/游戏模式/更新调度、配置补丁与状态推送
 // 文件：app.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "app.h"

@@ -1,8 +1,9 @@
-// PresenceLock 2.1.13 · Native — 自动更新实现：302 读 tag 避限流、Release 资产与 SHA-256 校验、静默安装与重启
+// PresenceLock 2.1.14 · Native — 自动更新实现：302 读 tag 避限流、Release 资产与 SHA-256 校验、静默安装与重启
 // 文件：update.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "update.h"
 
+#include <cctype>
 #include <wincrypt.h>
 #include <winhttp.h>
 
@@ -113,14 +114,32 @@ HttpResult http_get(const std::string& url, const std::string& proxy, int timeou
   return r;
 }
 
+// 校验候选 tag 是否为真实版本号，避免误匹配 GitHub 页面里的模板占位符 *name
+bool valid_version_tag(const std::string& s) {
+  if (s.empty() || s.size() > 32) return false;
+  std::string t = s;
+  if (t[0] == 'v' || t[0] == 'V') t.erase(t.begin());
+  if (t.empty() || !isdigit((unsigned char)t[0])) return false;
+  int dots = 0;
+  for (char c : t) {
+    if (c == '.') { ++dots; continue; }
+    if (!isdigit((unsigned char)c)) return false;
+  }
+  return dots >= 1 && dots <= 3;
+}
+
+// 从 302 Location 或代理转成的 HTML 响应体中扫描所有 /releases/tag/，取第一个合法版本号
 std::string tag_from_url(const std::string& u) {
   const char* marker = "/releases/tag/";
-  auto pos = u.find(marker);
-  if (pos == std::string::npos) return {};
-  std::string s = u.substr(pos + strlen(marker));
-  auto end = s.find_first_of("?#/\"' ");
-  if (end != std::string::npos) s = s.substr(0, end);
-  return s;
+  size_t pos = 0;
+  while ((pos = u.find(marker, pos)) != std::string::npos) {
+    std::string s = u.substr(pos + strlen(marker));
+    auto end = s.find_first_of("?#/\"' <>&\\");
+    if (end != std::string::npos) s = s.substr(0, end);
+    if (valid_version_tag(s)) return s;
+    pos += strlen(marker);
+  }
+  return {};
 }
 
 std::vector<int> parse_version(const std::string& v) {

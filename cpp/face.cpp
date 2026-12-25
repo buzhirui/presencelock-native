@@ -1,4 +1,4 @@
-// PresenceLock 2.1.13 · Native — 人脸检测运行时实现：动态加载 ONNX Runtime DirectML/CPU 并执行 YuNet/SCRFD 推理
+// PresenceLock 2.1.14 · Native — 人脸检测运行时实现：动态加载 ONNX Runtime DirectML/CPU 并执行 YuNet/SCRFD 推理
 // 文件：face.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "face.h"
