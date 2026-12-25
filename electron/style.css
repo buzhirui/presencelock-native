@@ -297,14 +297,33 @@ body {
   font-size: 11px; color: var(--text); line-height: 1.6; white-space: pre-wrap;
 }
 .review-panel { margin-top: 8px; }
-.review-body { display: flex; gap: 10px; margin-top: 8px; }
-#review-thumb { width: 180px; height: 135px; object-fit: contain; background: var(--frame-bg); border-radius: 6px; }
-.review-list { flex: 1; max-height: 160px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+.review-panel [hidden] { display: none !important; }
+.review-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.review-count { color: var(--muted); font-weight: 400; font-size: 11px; }
+.review-body { display: flex; gap: 10px; margin-top: 8px; align-items: flex-start; }
+.review-preview { flex: 0 0 340px; display: flex; flex-direction: column; gap: 6px; }
+#review-thumb {
+  width: 340px; height: 255px; display: block; object-fit: contain;
+  background: var(--frame-bg); border: 1px solid var(--border); border-radius: 6px;
+}
+.review-empty {
+  width: 340px; height: 255px; display: flex; align-items: center; justify-content: center;
+  text-align: center; padding: 12px; font-size: 11px; color: var(--muted);
+  background: var(--frame-bg); border: 1px dashed var(--border-strong); border-radius: 6px;
+}
+.review-meta { font-size: 10px; color: var(--muted); line-height: 1.5; min-height: 15px; }
+.review-label-row { display: flex; align-items: center; gap: 8px; }
+.review-label-row label { font-size: 11px; white-space: nowrap; }
+.review-label-row select { max-width: 180px; padding: 3px 6px; font-size: 11px; }
+.review-list { flex: 1; min-width: 0; max-height: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
 .review-item {
-  display: flex; align-items: center; gap: 6px; padding: 4px 6px;
+  display: flex; align-items: center; gap: 6px; padding: 5px 7px; cursor: pointer;
   border: 1px solid var(--border); border-radius: 5px; font-size: 11px;
 }
-.review-item .lbl { margin-left: auto; color: var(--muted); }
+.review-item:hover { background: var(--hover); }
+.review-item.active { border-color: var(--blue); background: var(--subtle); }
+.review-item .name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.review-item .lbl { color: var(--muted); font-size: 10px; white-space: nowrap; }
 .review-item select { font: inherit; font-size: 10px; border: 1px solid var(--border); border-radius: 4px; background: var(--card); color: var(--text); }
 
 /* 自动处理规则 */

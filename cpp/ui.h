@@ -1,4 +1,4 @@
-// PresenceLock 2.1.11 · Native — WebView2 宿主与托盘界面类 Ui 声明、window.pl 桥接接口
+// PresenceLock 2.1.12 · Native — WebView2 宿主与托盘界面类 Ui 声明、window.pl 桥接接口
 // 文件：ui.h（由 build_native.py / MSVC x64 编译）
 
 #pragma once
@@ -68,7 +68,7 @@ class Ui {
   // 读取并推送异步学习结果
   void check_learn_result();
   json review_payload(const std::string& action, const std::string& sample,
-                      const std::string& label) const;
+                      const std::string& label, const std::string& view) const;
   // 返回界面资源目录
   std::wstring ui_dir() const;
   // 返回 WebView2 用户数据目录

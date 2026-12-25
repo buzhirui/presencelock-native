@@ -1,4 +1,4 @@
-// PresenceLock 2.1.11 · Native — 前端脚本：window.pl 桥接、配置与状态同步、检测组合/游戏模式/留样/关于页交互
+// PresenceLock 2.1.12 · Native — 前端脚本：window.pl 桥接、配置与状态同步、检测组合/游戏模式/留样/关于页交互
 // 文件：renderer.js（由 WebView2 加载，通过 window.pl 与 C++ 宿主通信）
 
 const $ = (id) => document.getElementById(id);
@@ -15,6 +15,9 @@ let lastLearnSummary = '';
 let sampleTotal = 0;
 let debounceTimer = {};
 let gpus = [];
+let reviewItems = [];
+let reviewIndex = -1;
+let reviewView = 'raw';
 
 const PRESETS = [
   { id: 'balanced', label: '均衡 · 少误判', short: '均衡',
@@ -622,12 +625,50 @@ function handleMessage(msg) {  // 宿主推送通道：state / config / hello / 
     }
     case 'review': {
       if (msg.error) { $('learn-box').textContent = '复核失败：' + msg.error; return; }
+      if (msg.items) {
+        reviewItems = msg.items;
+        if (!reviewItems.length) {
+          reviewIndex = -1;
+          $('review-list').innerHTML = '';
+          $('review-count').textContent = '（暂无留样）';
+          $('review-thumb').hidden = true;
+          $('review-empty').hidden = false;
+          $('review-empty').textContent = '暂无留样图片；开启漏检留样后，判无人但仍有键鼠操作时会自动保存图片';
+          $('review-meta').textContent = '';
+          $('review-label-row').hidden = true;
+          return;
+        }
+        if (reviewIndex < 0 || reviewIndex >= reviewItems.length) reviewIndex = 0;
+        renderReviewList(reviewItems);
+        loadReviewThumb();
+      }
       if (msg.thumb !== undefined) {
         const img = $('review-thumb');
-        if (msg.thumb) { img.src = 'data:image/jpeg;base64,' + msg.thumb; img.hidden = false; }
-        else img.hidden = true;
+        const empty = $('review-empty');
+        if (msg.thumb) {
+          img.src = 'data:image/jpeg;base64,' + msg.thumb;
+          img.hidden = false;
+          empty.hidden = true;
+        } else {
+          img.hidden = true;
+          empty.hidden = false;
+          empty.textContent = msg.thumb_error ? ('图片读取失败：' + msg.thumb_error) : '暂无预览图片';
+        }
+        if (msg.sample_label) $('review-label').value = msg.sample_label;
+        const meta = msg.meta || {};
+        const bits = [];
+        if (meta.time) bits.push(meta.time);
+        if (meta.gate) bits.push('判定门：' + meta.gate);
+        if (meta.yolo_conf !== undefined) bits.push('YOLO 置信度：' + Number(meta.yolo_conf).toFixed(2));
+        if (meta.last_input_sec !== undefined) bits.push('最近键鼠：' + Number(meta.last_input_sec).toFixed(2) + 's 前');
+        if (meta.counts && typeof meta.counts === 'object') {
+          const c = Object.entries(meta.counts).filter(([, v]) => v > 0)
+            .map(([k, v]) => `${k}=${v}`).join(' ');
+          if (c) bits.push('检测：' + c);
+        }
+        $('review-meta').textContent = bits.join(' · ');
+        $('review-label-row').hidden = false;
       }
-      if (msg.items) renderReviewList(msg.items);
       break;
     }
     case 'cleared': {
@@ -635,6 +676,8 @@ function handleMessage(msg) {  // 宿主推送通道：state / config / hello / 
         $('learn-box').textContent = '清除留样失败：' + (msg.reason || '未知原因');
         break;
       }
+      reviewItems = [];
+      reviewIndex = -1;
       sampleTotal = 0;
       $('sample-stat').textContent = '已留样 0 组（0 正 / 0 负）';
       $('review-panel').hidden = true;
@@ -681,18 +724,28 @@ function renderCameras(cameras) {
   renderRules();
 }
 
-// 渲染漏检留样复核列表
+// 渲染漏检留样复核列表（点击条目即显示对应图片）
 function renderReviewList(items) {
   const box = $('review-list');
   box.innerHTML = '';
   const names = { positive: '漏检正样本', negative: '确认无人', excluded: '剔除' };
-  for (const it of items) {
+  $('review-count').textContent = `(${items.length} 组)`;
+  items.forEach((it, idx) => {
     const row = document.createElement('div');
-    row.className = 'review-item';
+    row.className = 'review-item' + (idx === reviewIndex ? ' active' : '');
     const name = document.createElement('span');
+    name.className = 'name';
     name.textContent = `${it.time || it.raw}  ${it.gate || ''}`;
-    name.style.cursor = 'pointer';
-    name.onclick = () => send({ cmd: 'review', action: 'thumb', sample: it.raw });
+    name.title = it.raw;
+    row.onclick = (e) => {
+      if (e.target.tagName === 'SELECT') return;
+      reviewIndex = idx;
+      renderReviewList(reviewItems);
+      loadReviewThumb();
+    };
+    const lbl = document.createElement('span');
+    lbl.className = 'lbl';
+    lbl.textContent = names[it.label] || it.label || '';
     const sel = document.createElement('select');
     for (const [k, v] of Object.entries(names)) {
       const o = document.createElement('option');
@@ -702,12 +755,37 @@ function renderReviewList(items) {
     }
     sel.onchange = () => {
       send({ cmd: 'review', action: 'label', sample: it.raw, label: sel.value });
+      it.label = sel.value;
+      lbl.textContent = names[sel.value] || '';
       send({ cmd: 'sample_stats' });
+      // 标完自动跳到下一张，方便连续复核
+      if (reviewIndex < reviewItems.length - 1) {
+        reviewIndex += 1;
+        renderReviewList(reviewItems);
+        loadReviewThumb();
+      }
     };
     row.appendChild(name);
+    row.appendChild(lbl);
     row.appendChild(sel);
     box.appendChild(row);
-  }
+  });
+  const active = box.querySelector('.review-item.active');
+  if (active) active.scrollIntoView({ block: 'nearest' });
+}
+
+// 请求当前选中留样的图片（原图或检测框标注图）
+function loadReviewThumb() {
+  const it = reviewItems[reviewIndex];
+  if (!it) return;
+  $('review-label-row').hidden = true;
+  $('review-empty').hidden = false;
+  $('review-empty').textContent = '正在加载留样图片…';
+  $('review-thumb').hidden = true;
+  $('btn-review-view').textContent = reviewView === 'annot' ? '查看原图' : '查看检测框';
+  $('btn-review-prev').disabled = reviewIndex <= 0;
+  $('btn-review-next').disabled = reviewIndex >= reviewItems.length - 1;
+  send({ cmd: 'review', action: 'thumb', sample: it.raw, view: reviewView });
 }
 
 // 绑定全部页面切换、控件变更与按钮点击事件
@@ -913,10 +991,27 @@ function bindEvents() {
     $('learn-box').textContent += '\n已应用推荐参数并写入 config.json。';
   };
   $('btn-review').onclick = () => {
-    $('review-panel').hidden = !$('review-panel').hidden;
-    if (!$('review-panel').hidden) send({ cmd: 'review', action: 'list' });
+    const open = $('review-panel').hidden;
+    $('review-panel').hidden = !open;
+    if (open) { reviewView = 'raw'; send({ cmd: 'review', action: 'list' }); }
   };
   $('btn-review-close').onclick = () => { $('review-panel').hidden = true; };
+  $('btn-review-prev').onclick = () => {
+    if (reviewIndex > 0) { reviewIndex -= 1; renderReviewList(reviewItems); loadReviewThumb(); }
+  };
+  $('btn-review-next').onclick = () => {
+    if (reviewIndex < reviewItems.length - 1) { reviewIndex += 1; renderReviewList(reviewItems); loadReviewThumb(); }
+  };
+  $('btn-review-view').onclick = () => {
+    reviewView = reviewView === 'raw' ? 'annot' : 'raw';
+    loadReviewThumb();
+  };
+  document.addEventListener('keydown', (e) => {
+    if ($('review-panel').hidden) return;
+    if (e.target && (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT')) return;
+    if (e.key === 'ArrowLeft' && reviewIndex > 0) $('btn-review-prev').click();
+    else if (e.key === 'ArrowRight' && reviewIndex < reviewItems.length - 1) $('btn-review-next').click();
+  });
   $('btn-open-samples').onclick = () => window.pl.openDir('samples');
   $('btn-clear-samples').onclick = async () => {
     const ok = await window.pl.confirm({ total: sampleTotal });

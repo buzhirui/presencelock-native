@@ -237,9 +237,29 @@
         </div>
         <div class="review-panel" id="review-panel" hidden>
           <div class="divider thin"></div>
-          <div class="setting-row"><strong>复核留样</strong><button class="btn small" id="btn-review-close" type="button">收起</button></div>
+          <div class="review-head">
+            <strong>复核留样 <span class="review-count" id="review-count"></span></strong>
+            <div class="btn-row">
+              <button class="btn small" id="btn-review-prev" type="button">上一张</button>
+              <button class="btn small" id="btn-review-next" type="button">下一张</button>
+              <button class="btn small" id="btn-review-view" type="button">查看检测框</button>
+              <button class="btn small" id="btn-review-close" type="button">收起</button>
+            </div>
+          </div>
           <div class="review-body">
-            <img id="review-thumb" alt="留样预览" hidden />
+            <div class="review-preview">
+              <img id="review-thumb" alt="留样预览" hidden />
+              <div class="review-empty" id="review-empty">点击右侧条目或「下一张」查看留样图片</div>
+              <div class="review-meta" id="review-meta"></div>
+              <div class="review-label-row" id="review-label-row" hidden>
+                <label for="review-label">复核标签</label>
+                <select class="input" id="review-label">
+                  <option value="positive">漏检正样本</option>
+                  <option value="negative">确认无人</option>
+                  <option value="excluded">剔除</option>
+                </select>
+              </div>
+            </div>
             <div class="review-list" id="review-list"></div>
           </div>
         </div>
@@ -251,7 +271,7 @@
         <div class="card-title">关于 PresenceLock</div>
         <div class="card-sub">摄像头存在检测 · 持续无人自动锁屏</div>
         <div class="divider"></div>
-        <div class="kv"><span>版本</span><span id="about-version">2.1.11 · Native</span></div>
+        <div class="kv"><span>版本</span><span id="about-version">2.1.12 · Native</span></div>
         <div class="kv"><span>判定规则</span><span>YOLOv8 + 人脸 / 姿态双通道确认（AND）</span></div>
         <div class="kv"><span>模型</span><span id="about-model">models/yolov8n.onnx</span></div>
         <div class="kv"><span>配置文件</span><span id="about-config">程序目录/config.json</span></div>

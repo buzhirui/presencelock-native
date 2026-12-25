@@ -1,4 +1,4 @@
-// PresenceLock 2.1.11 · Native — WebView2 宿主实现：本地 HTTPS 资源映射、window.pl 双向消息桥接、托盘菜单与窗口消息循环
+// PresenceLock 2.1.12 · Native — WebView2 宿主实现：本地 HTTPS 资源映射、window.pl 双向消息桥接、托盘菜单与窗口消息循环
 // 文件：ui.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "ui.h"
@@ -220,6 +220,36 @@ const wchar_t* kBridgeScript = LR"JS(
   if (window.__plBridgeInit) window.__plBridgeInit();
 })();
 )JS";
+
+// 读取本地图片并缩放编码为 JPEG base64，使用字节流解码以兼容中文/空格路径
+std::string read_image_thumb(const std::string& path, int max_width, std::string* err) {
+  std::ifstream f(fs::u8path(path), std::ios::binary);
+  if (!f) {
+    if (err) *err = "图片文件不存在或无法读取";
+    return {};
+  }
+  std::vector<char> bytes((std::istreambuf_iterator<char>(f)),
+                          std::istreambuf_iterator<char>());
+  if (bytes.empty()) {
+    if (err) *err = "图片文件为空";
+    return {};
+  }
+  cv::Mat img = cv::imdecode(
+      cv::Mat(1, static_cast<int>(bytes.size()), CV_8UC1, bytes.data()),
+      cv::IMREAD_COLOR);
+  if (img.empty()) {
+    if (err) *err = "图片解码失败";
+    return {};
+  }
+  if (img.cols > max_width && img.cols > 0) {
+    cv::Mat small;
+    cv::resize(img, small, cv::Size(max_width, int(img.rows * max_width * 1.0 / img.cols)));
+    img = small;
+  }
+  std::vector<uchar> buf;
+  cv::imencode(".jpg", img, buf, {cv::IMWRITE_JPEG_QUALITY, 85});
+  return base64_encode(buf.data(), buf.size());
+}
 
 }  // namespace
 
@@ -572,40 +602,49 @@ void Ui::refresh_camera_list(const MonitorState&) {}
 // 刷新留样列表并推送给前端
 void Ui::refresh_sample_list(const MonitorState&) {}
 
-// 组装留样复核所需的 JSON 数据
+// 组装留样复核所需的 JSON 数据（list 列表、thumb 原图/检测框图、label 标注）
 json Ui::review_payload(const std::string& action, const std::string& sample,
-                        const std::string& label) const {
+                        const std::string& label, const std::string& view) const {
   json out = {{"type", "review"}};
+  double iw = state_.config.value("sample_truth_window",
+                                  state_.config.value("input_window", 2.0));
   if (action == "label") {
     app_->label_sample(sample, label);
     return out;
   }
   if (action == "thumb") {
-    std::string p = join_path(state_.sample_dir, basename_of(sample));
-    cv::Mat img = cv::imread(p);
-    if (img.empty()) {
-      out["thumb"] = "";
-      return out;
+    std::string base = basename_of(sample);
+    // 按 view 选择原图或带检测框的标注图，兼容中文/空格路径
+    std::string fname = base;
+    if (view == "annot") {
+      fname = (base.size() > 4 && base.substr(base.size() - 4) == ".jpg")
+                  ? base.substr(0, base.size() - 4) + "_annot.jpg"
+                  : base + "_annot.jpg";
     }
-    if (img.cols > 320) {
-      cv::Mat small;
-      cv::resize(img, small, cv::Size(320, int(img.rows * 320.0 / img.cols)));
-      img = small;
+    std::string err;
+    out["thumb"] = read_image_thumb(join_path(state_.sample_dir, fname), 480, &err);
+    out["raw"] = base;
+    out["view"] = view == "annot" ? "annot" : "raw";
+    if (!err.empty()) out["thumb_error"] = err;
+    // 附带该条留样的采集元数据与当前复核标签，便于逐张核对
+    for (const auto& it : read_samples(state_.sample_dir, iw)) {
+      if (it.raw == base) {
+        out["meta"] = it.meta;
+        out["sample_label"] = it.label;
+        break;
+      }
     }
-    std::vector<uchar> buf;
-    cv::imencode(".jpg", img, buf, {cv::IMWRITE_JPEG_QUALITY, 80});
-    out["thumb"] = base64_encode(buf.data(), buf.size());
     return out;
   }
   // list：按 samples.jsonl 读取真实留样条目，与统计和学习共用同一份数据与标签
   json items = json::array();
-  double iw = state_.config.value("input_window", 2.0);
   for (const auto& it : read_samples(state_.sample_dir, iw)) {
     items.push_back({
         {"raw", it.raw},
         {"time", it.meta.value("time", it.raw)},
         {"gate", it.meta.value("gate", "")},
         {"label", it.label},
+        {"annot", it.meta.value("annotated", "")},
     });
   }
   out["items"] = items;
@@ -748,7 +787,8 @@ void Ui::on_cmd(const json& cmd) {
     app_->apply_recommendation(cmd.value("yolo_conf", 0.5), cmd.value("min_neighbors", 3));
   } else if (c == "review") {
     post_json(review_payload(cmd.value("action", "list"),
-                             cmd.value("sample", ""), cmd.value("label", "")));
+                             cmd.value("sample", ""), cmd.value("label", ""),
+                             cmd.value("view", "raw")));
   } else if (c == "sample_stats") {
     post_json({{"type", "state"}, {"data", {
         {"enabled", state_.enabled}, {"debug", state_.debug},
