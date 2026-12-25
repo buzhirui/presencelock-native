@@ -64,7 +64,12 @@ PresenceLock_Setup.exe --install-dir "D:\App" --no-gui  # 静默覆盖安装
 
 ## 自动更新
 
-从 2.1.3 起程序可基于 GitHub Releases 自动检测与安装更新：通过 `releases/latest` 的 302 跳转读取版本号（不消耗 GitHub REST API 匿名配额），发现新版本后下载安装包并校验 SHA-256，然后调用静默安装器完成覆盖与重启。用户配置与模型保留不变。
+从 2.1.3 起程序可基于 Releases 自动检测与安装更新：默认 **GitHub 优先、失败自动切码云**，先取各源最高版本再按源顺序下载并校验 SHA-256，然后调用静默安装器完成覆盖与重启。用户配置与模型保留不变。
+
+- 项目主页：https://github.com/buzhirui/presencelock-native
+- 码云镜像：https://gitee.com/buzhirui/presencelock-native（国内下载兜底）
+- 「关于」页可切换更新源：`自动` / `仅 GitHub` / `仅码云`；亦可在 `config.json` 中用 `update_source`、`update_repo`、`update_gitee_repo` 指定，或用 `update_check_url` / `update_api_base` 指向自建镜像。
+- GitHub Actions 在打 `v*` 标签时自动编译并发布 `PresenceLock_Setup.exe` 与 `SHA256SUMS.txt`，随后由 `scripts/sync_gitee_release.py` 同步到码云镜像 Release；需在仓库 Actions Secrets 中配置 `GITEE_TOKEN`（仅 `projects` 权限）。
 
 ## 版本
 
