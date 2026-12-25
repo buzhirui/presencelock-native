@@ -136,6 +136,7 @@ int App::run(bool tray_only, bool startup_delay) {
   collector_ = std::make_unique<SampleCollector>(cfg_.sample_dir);
   dimmer_ = std::make_unique<ScreenDimmer>(cfg_.dim_seconds());
 
+  sync_efficiency_mode();       // 非调试模式启动即进入 Windows 效率模式
   normalize_hardware_config();  // 无独显设备剔除 dgpu 绑定与设备选择，保留用户规则与留样
   log_info("阶段：创建原生界面");
   ui_ = std::make_unique<Ui>(this);
@@ -293,7 +294,6 @@ void App::start_detection() {
     if (pref) apply_gpu_preference(pref);
   }
   std::string backend, device;
-  bool efficiency = false, full_speed = false;
   {
     std::lock_guard<std::mutex> dlk(detector_mu_);
     backend = detector_ ? detector_->backend() : "不可用";
@@ -301,15 +301,13 @@ void App::start_detection() {
   {
     std::lock_guard<std::mutex> lk(cfg_mu_);
     device = cfg_.compute_device();
-    efficiency = cfg_.efficiency_mode();
-    full_speed = cfg_.full_speed();
   }
   log_info("YOLO 推理后端：" + backend + "（设备=" + device + "）");
   log_info("人脸推理后端：" + FaceRuntime::instance().backend() +
            "（" + (FaceRuntime::instance().kind() == "scrfd" ? "SCRFD" : "YuNet") + "）");
   if (PoseRuntime::instance().ready())
     log_info("姿态推理后端：" + PoseRuntime::instance().backend() + "（YOLOv8n-pose）");
-  if (efficiency && !full_speed) set_efficiency_mode(true);
+  sync_efficiency_mode();
   log_info("PresenceLock 后端已启动（日志写入样本目录）");
   post_state(state_snapshot());
   log_info("阶段：启动监控线程");
@@ -746,6 +744,16 @@ void App::set_enabled(bool v) {
   post_state(state_snapshot());
 }
 
+// 同步本进程 Windows 效率模式：非调试且未开启全速模式时始终启用；游戏模式强制启用
+void App::sync_efficiency_mode() {
+  bool full = false;
+  {
+    std::lock_guard<std::mutex> lk(cfg_mu_);
+    full = cfg_.full_speed();
+  }
+  set_efficiency_mode(!debug_.load() && (!full || game_mode_.load()));
+}
+
 // 开关调试信息输出
 void App::set_debug(bool v) {
   debug_ = v;
@@ -753,8 +761,7 @@ void App::set_debug(bool v) {
     std::lock_guard<std::mutex> dlk(detector_mu_);
     if (detector_) detector_->set_debug(v);
   }
-  set_efficiency_mode(game_mode_.load() ||
-                      (cfg_.efficiency_mode() && !v && !cfg_.full_speed()));
+  sync_efficiency_mode();
   post_state(state_snapshot());
 }
 
@@ -805,8 +812,7 @@ void App::apply_config_patch(const json& patch) {
   if (patch.contains("camera") && old_camera != cfg_.camera()) init_camera();
   if (patch.contains("use_ir") || patch.contains("enabled") || patch.contains("camera")) sync_ir();
   if (patch.contains("efficiency_mode") || patch.contains("full_speed") || patch.contains("game_mode"))
-    set_efficiency_mode(game_mode_.load() ||
-                        (cfg_.efficiency_mode() && !debug_ && !cfg_.full_speed()));
+    sync_efficiency_mode();
   if (patch.contains("dim_seconds") && dimmer_) {
     dimmer_->restore();
     dimmer_->seconds = cfg_.dim_seconds();
@@ -1038,7 +1044,7 @@ void App::monitor_loop() {
         release_cameras();
         if (dimmer_) dimmer_->restore();
         dim_warned = false;
-        set_efficiency_mode(true);
+        sync_efficiency_mode();  // 游戏模式强制让出资源
         last_seen = gm_now;
         hit_times.clear();
         log_info(gm_cfg == "always"
@@ -1047,7 +1053,7 @@ void App::monitor_loop() {
       } else if (!cam_active && prev_cam) {
         last_seen = gm_now;
         hit_times.clear();
-        set_efficiency_mode(cfg_.efficiency_mode() && !debug_ && !cfg_.full_speed());
+        sync_efficiency_mode();
         if (enabled && !locked_state && !ws_locked) init_camera();
         log_info("游戏模式程序结束：恢复存在检测与摄像头");
       }

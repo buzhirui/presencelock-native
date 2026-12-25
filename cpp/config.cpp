@@ -793,38 +793,18 @@ void lock_workstation() {
   LockWorkStation();
 }
 
+// 为本进程开启/退出 Windows 效率模式（EcoQoS + 空闲优先级）。
+// 只作用于本进程：父进程通常是资源管理器或安装器，不能把效率模式施加到它上面。
 void set_efficiency_mode(bool enable, bool include_parent) {
+  (void)include_parent;  // 保留参数兼容旧调用，实际仅对本进程生效
   struct STATE { ULONG Version; ULONG ControlMask; ULONG StateMask; };
-  auto apply = [&](HANDLE h) -> bool {
-    if (!h || h == INVALID_HANDLE_VALUE) return false;
-    STATE st{1, 0x1, enable ? (ULONG)0x1 : 0};
-    BOOL ok1 = SetProcessInformation(h, (PROCESS_INFORMATION_CLASS)4, &st, sizeof(st));
-    BOOL ok2 = SetPriorityClass(h, enable ? IDLE_PRIORITY_CLASS : NORMAL_PRIORITY_CLASS);
-    return ok1 && ok2;
-  };
-  bool self = apply(GetCurrentProcess());
-  bool parent = false;
-  if (include_parent) {
-    DWORD ppid = 0;
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snap != INVALID_HANDLE_VALUE) {
-      PROCESSENTRY32W pe{};
-      pe.dwSize = sizeof(pe);
-      DWORD cur = GetCurrentProcessId();
-      if (Process32FirstW(snap, &pe)) {
-        do {
-          if (pe.th32ProcessID == cur) { ppid = pe.th32ParentProcessID; break; }
-        } while (Process32NextW(snap, &pe));
-      }
-      CloseHandle(snap);
-    }
-    if (ppid && ppid != GetCurrentProcessId()) {
-      HANDLE ph = OpenProcess(PROCESS_SET_INFORMATION, FALSE, ppid);
-      if (ph) { parent = apply(ph); CloseHandle(ph); }
-    }
-  }
-  log_info(std::string("效率模式已") + (enable ? "开启" : "退出") +
-           "（后端=" + (self ? "是" : "否") + ", 主界面=" + (parent ? "是" : "否") + "）");
+  HANDLE self = GetCurrentProcess();
+  STATE st{1, 0x1, enable ? (ULONG)0x1 : 0};  // Version=1，ControlMask/StateMask=ExecutionSpeed
+  BOOL ok1 = SetProcessInformation(self, (PROCESS_INFORMATION_CLASS)4, &st, sizeof(st));
+  BOOL ok2 = SetPriorityClass(self, enable ? IDLE_PRIORITY_CLASS : NORMAL_PRIORITY_CLASS);
+  log_info(std::string("Windows 效率模式已") + (enable ? "开启" : "退出") +
+           "（EcoQoS=" + (ok1 ? "是" : "否") +
+           ", 空闲优先级=" + (ok2 ? "是" : "否") + "）");
 }
 
 int pref_from_device(const std::string& dev) {

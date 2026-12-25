@@ -143,7 +143,8 @@ void set_wts_session_locked(bool locked);
 bool wts_session_locked();
 double seconds_since_input();
 void lock_workstation();
-void set_efficiency_mode(bool enable, bool include_parent = true);
+// 为本进程开启/退出 Windows 效率模式（非调试模式时启用）；仅作用于本进程，避免影响父进程
+void set_efficiency_mode(bool enable, bool include_parent = false);
 std::string gpu_preference_name(int pref);
 bool apply_gpu_preference(int pref);
 std::vector<std::string> list_physical_gpus();

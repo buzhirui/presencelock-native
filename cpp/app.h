@@ -131,6 +131,8 @@ class App {
   void init_camera();
   // 按配置同步红外/Hello 摄像头通道
   void sync_ir();
+  // 同步本进程的 Windows 效率模式（非调试且未全速时始终开启）
+  void sync_efficiency_mode();
   // 释放主摄像头与红外通道，供锁屏/停用/游戏模式让出硬件
   void release_cameras();
   // 按当前配置（预设、推理设备、模型）重建综合存在检测器
