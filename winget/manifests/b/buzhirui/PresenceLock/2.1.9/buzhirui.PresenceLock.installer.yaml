@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.12.0.schema.json
 # 文件：buzhirui.PresenceLock.installer.yaml — winget 安装器清单（GitHub Release 版本化资产）
 PackageIdentifier: buzhirui.PresenceLock
-PackageVersion: "2.1.8"
+PackageVersion: "2.1.9"
 InstallerType: exe
 Scope: user
 InstallModes:
@@ -16,11 +16,11 @@ UpgradeBehavior: install
 AppsAndFeaturesEntries:
   - DisplayName: PresenceLock 摄像头存在检测锁屏
     Publisher: WorkBuddy
-    DisplayVersion: 2.1.8
+    DisplayVersion: 2.1.9
     InstallerType: exe
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/buzhirui/presencelock-native/releases/download/v2.1.8/PresenceLock_Setup.exe
-    InstallerSha256: 2e1ab3894531ad970639d49a62e3fd41226642a460a8925051ba8b9957a03fe0
+    InstallerUrl: https://github.com/buzhirui/presencelock-native/releases/download/v2.1.9/PresenceLock_Setup.exe
+    InstallerSha256: d01563808e9c609c0da654eb65b86a5c8e15e3e379dd7b0069def9106c8311b8
 ManifestType: installer
 ManifestVersion: 1.12.0
