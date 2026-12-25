@@ -71,8 +71,10 @@ jobs:
             --generate-notes
 
       # 国内网络兜底：配置 GITEE_TOKEN（仅 projects 权限）后自动同步安装包与校验和到码云镜像
+      # GitHub 运行器到码云上传偶发不通时不影响主 Release 发布，可在本机用同一安装包补同步
       - name: Sync Release to Gitee
         if: startsWith(github.ref, 'refs/tags/v')
+        continue-on-error: true
         shell: pwsh
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}

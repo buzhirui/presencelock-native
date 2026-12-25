@@ -54,13 +54,21 @@ def upload_attachment(repo, release_id, token, path):
         API, repo, release_id, urllib.parse.urlencode({"access_token": token}))
     req = urllib.request.Request(url, data=body, method="POST", headers={
         "Content-Type": "multipart/form-data; boundary=" + boundary})
-    try:
-        with urllib.request.urlopen(req, timeout=600) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", "replace")[:300]
-        raise RuntimeError("上传 {} 失败：HTTP {} {}".format(
-            path.name, exc.code, detail)) from exc
+    last_err = None
+    for attempt in range(2):
+        try:
+            with urllib.request.urlopen(req, timeout=180) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", "replace")[:300]
+            raise RuntimeError("上传 {} 失败：HTTP {} {}".format(
+                path.name, exc.code, detail)) from exc
+        except Exception as exc:  # 网络抖动时重试一次
+            last_err = exc
+            if attempt == 0:
+                print("~ 上传 {} 网络异常，重试一次：{}".format(path.name, exc))
+                continue
+    raise RuntimeError("上传 {} 失败：{}".format(path.name, last_err)) from last_err
 
 
 def ensure_release(repo, tag, token, branch):
