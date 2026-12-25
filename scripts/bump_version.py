@@ -23,7 +23,9 @@ for _stream in (sys.stdout, sys.stderr):
         _stream.reconfigure(encoding="utf-8", errors="replace")
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SKIP_DIRS = {".git", "dist", "_deps", "__pycache__", "winget", "_ui_preview", "build"}
+# .github 下的工作流文件保留原样：仅注释里的版本号无需随版本递增，
+# 且更新 workflow 文件会受 GitHub PAT 的 workflow scope 限制导致推送被拒
+SKIP_DIRS = {".git", ".github", "dist", "_deps", "__pycache__", "winget", "_ui_preview", "build"}
 TEXT_SUFFIXES = {".cpp", ".h", ".py", ".spec", ".html", ".css", ".js", ".md", ".yml"}
 
 VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
