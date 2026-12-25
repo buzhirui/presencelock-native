@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-# 文件：native_wizard.py — Win32 原生安装向导（纯 ctypes Common Controls）：安装位置、模型档位与显卡选择
+# 文件：native_wizard.py — Win32 原生安装向导（纯 ctypes Common Controls）：安装位置与附加任务；模型在首次运行程序时引导选择
 """Windows 原生安装向导（Win32 Common Controls，纯 ctypes，免提权）。
 
 替代 Electron 自绘向导：所有控件均为系统原生控件，自动跟随系统主题与字体，
@@ -34,7 +34,6 @@ WS_EX_CONTROLPARENT = 0x00010000
 
 SS_LEFT = 0x0000
 SS_CENTER = 0x0001
-SS_RIGHT = 0x0002
 SS_ICON = 0x0003
 SS_ETCHEDHORZ = 0x0010
 SS_NOPREFIX = 0x0080
@@ -106,16 +105,6 @@ ID_BTN_BROWSE = 102
 ID_NEED_SPACE = 103
 ID_FREE_SPACE = 104
 ID_DIR_NOTE = 105
-ID_MODEL_GROUP = 109
-ID_MODEL_DESC = 110
-ID_MODEL_NOTE = 111
-ID_PRESET_BALANCED = 112
-ID_PRESET_HIGH = 113
-ID_ADDON_GROUP = 114
-ID_PRESET_DESC = 115
-ID_MODEL_CHECK_BASE = 120
-ID_MODEL_TEXT_BASE = 130
-ID_MODEL_SIZE_BASE = 140
 ID_OPT_GROUP = 149
 ID_OPT_DESC = 152
 ID_OPT_DESKTOP = 150
@@ -518,44 +507,6 @@ class NativeWizard:
             ID_NEED_SPACE, ID_FREE_SPACE, ID_DIR_NOTE,
         ])
 
-        # step-models
-        self._label("选择一键推荐方案，或在下方按需增补组件。首次启动程序时自动下载勾选项，"
-                    "未安装的组件不会出现在主界面的检测组合中。",
-                    20, 82, 500, 40, ID_MODEL_DESC, f_normal)
-        self._group("一键推荐方案", 20, 126, 500, 100, f_normal, ID_MODEL_GROUP)
-        self._radio("均衡 · 少误判（推荐）", 36, 150, 460, 22,
-                    ID_PRESET_BALANCED, f_normal)
-        _set_checked(self.controls[ID_PRESET_BALANCED], True)
-        self._label("YOLOv8 + YuNet 双通道 AND，误报低、CPU 占用最低",
-                    54, 174, 440, 20, ID_PRESET_DESC, f_small)
-        self._radio("高召回 · 抗背身 / 侧脸", 36, 198, 460, 22,
-                    ID_PRESET_HIGH, f_normal)
-
-        self._group("按需增补组件", 20, 232, 500, 246, f_normal, ID_ADDON_GROUP)
-        model_ids = []
-        keys = self.ctx.get("available_models", [])
-        core_set = set(self.ctx.get("core_models", []))
-        catalog = self.ctx.get("model_catalog", {})
-        for idx, key in enumerate(keys):
-            m = catalog.get(key)
-            if not m:
-                continue
-            y = 252 + idx * 44
-            cid = ID_MODEL_CHECK_BASE + idx
-            # 复选框与说明文字留 2px 间隙，避免按钮重绘用背景填充削掉说明文字顶部
-            self._check(m["label"], 32, y, 360, 20, cid, f_normal)
-            _set_checked(self.controls[cid], key in core_set)
-            self._label(m.get("desc", ""), 54, y + 22, 440, 20,
-                        ID_MODEL_TEXT_BASE + idx, f_small, SS_NOPREFIX)
-            size_txt = (f"{m['size'] / 1048576:.1f} MB" if m["size"] else "0 MB")
-            self._label(size_txt, 400, y, 100, 20,
-                        ID_MODEL_SIZE_BASE + idx, f_small, SS_RIGHT | SS_NOPREFIX)
-            model_ids.extend([cid, ID_MODEL_TEXT_BASE + idx, ID_MODEL_SIZE_BASE + idx])
-        self._label("", 20, 480, 500, 30, ID_MODEL_NOTE, f_small)
-        self._set_step_controls("models", [ID_MODEL_DESC, ID_MODEL_GROUP, ID_ADDON_GROUP,
-                                           ID_PRESET_BALANCED, ID_PRESET_HIGH,
-                                           ID_PRESET_DESC, ID_MODEL_NOTE] + model_ids)
-
         # step-options
         self._label("选择附加任务，然后点击「下一步(N)」继续。", 20, 92, 500, 36,
                     ID_OPT_DESC, f_normal)
@@ -631,8 +582,6 @@ class NativeWizard:
             _set_text(self.controls[ID_DIR_DESC], self.ctx.get("dir_desc", ""))
             _set_text(self.controls[ID_DIR_EDIT], self.ctx.get("install_dir", ""))
             self.refresh_disk()
-        elif name == "models":
-            self.sync_models()
         elif name == "ready":
             _set_text(self.controls[ID_READY_SUMMARY], self.ready_summary())
         elif name == "finish":
@@ -655,78 +604,9 @@ class NativeWizard:
         _set_text(self.controls[ID_NEED_SPACE], f"所需空间：{info['required_mb']:.1f} MB")
         _set_text(self.controls[ID_FREE_SPACE], f"可用空间：{info['free_gb']:.1f} GB")
 
-    # 返回用户在向导中勾选的模型档位
-    def selected_models(self):
-        keys = self.ctx.get("available_models", [])
-        out = []
-        for idx, key in enumerate(keys):
-            cid = ID_MODEL_CHECK_BASE + idx
-            if cid in self.controls and _checked(self.controls[cid]):
-                out.append(key)
-        return out
-
-    # 按推荐预设同步模型勾选状态
-    def _apply_preset(self, preset):
-        keys = self.ctx.get("available_models", [])
-        addon_set = set(self.ctx.get("addon_models", ()))
-        for idx, key in enumerate(keys):
-            cid = ID_MODEL_CHECK_BASE + idx
-            if cid not in self.controls or key not in addon_set:
-                continue
-            want = preset == "high_recall" and key in ("scrfd", "pose")
-            _set_checked(self.controls[cid], want)
-        self.sync_models()
-
-    # 根据显卡档位与预设同步模型列表
-    def sync_models(self):
-        keys = self.ctx.get("available_models", [])
-        addon_set = set(self.ctx.get("addon_models", ()))
-        selected = self.selected_models()
-        chosen_addons = {k for k in selected if k in addon_set}
-        if not chosen_addons:
-            preset = "balanced"
-        elif {"scrfd", "pose"} <= chosen_addons:
-            preset = "high_recall"
-        else:
-            preset = "custom"
-        _set_checked(self.controls[ID_PRESET_BALANCED], preset == "balanced")
-        _set_checked(self.controls[ID_PRESET_HIGH], preset == "high_recall")
-        catalog = self.ctx.get("model_catalog", {})
-        seen, size = set(), 0
-        for k in selected:
-            f = catalog.get(k, {}).get("file")
-            if f and f not in seen:
-                seen.add(f)
-                size += int(catalog[k]["size"])
-        gpus = self.ctx.get("gpus", {})
-        parts = []
-        if gpus.get("discrete"):
-            parts.append(f"独显：{gpus['discrete']['name']}")
-        if gpus.get("integrated"):
-            parts.append(f"集显：{gpus['integrated']['name']}")
-        preset_txt = {"balanced": "均衡（少误判）",
-                      "high_recall": "高召回（抗背身/侧脸）",
-                      "custom": "自定义组合"}[preset]
-        note = (("；".join(parts) if parts else "未检测到独立 / 集成显卡") +
-                f"。当前：{preset_txt}，首次启动需下载约 {size / 1048576:.1f} MB。")
-        _set_text(self.controls[ID_MODEL_NOTE], note)
-        core_keys = set(self.ctx.get("core_models", ()))
-        user32.EnableWindow(self.controls[ID_BTN_NEXT],
-                            1 if any(k in core_keys for k in selected) else 0)
-
     # 生成安装前确认页的摘要文本
     def ready_summary(self):
-        selected = self.selected_models()
-        catalog = self.ctx["model_catalog"]
-        chosen = "、".join(catalog[k]["label"].split("（")[0] for k in selected)
-        seen, size = set(), 0
-        for k in selected:
-            f = catalog[k]["file"]
-            if f not in seen:
-                seen.add(f)
-                size += int(catalog[k]["size"])
         return self.ctx["ready_summary"](
-            chosen, size / 1048576,
             _checked(self.controls[ID_OPT_DESKTOP]),
             _checked(self.controls[ID_OPT_LAUNCH]),
         )
@@ -751,10 +631,6 @@ class NativeWizard:
                                    MB_OK | MB_ICONWARNING)
                 return
             self.ctx["install_dir"] = d
-            self.show_step("models")
-        elif step == "models":
-            if not self.selected_models():
-                return
             self.show_step("options")
         elif step == "options":
             self.show_step("ready")
@@ -780,10 +656,8 @@ class NativeWizard:
     def _on_prev(self):
         if self.busy:
             return
-        if self.step == "models":
+        if self.step == "options":
             self.show_step("dir")
-        elif self.step == "options":
-            self.show_step("models")
         elif self.step == "ready":
             self.show_step("options")
 
@@ -803,7 +677,6 @@ class NativeWizard:
                     self.ctx["do_install"](
                         self.ctx["install_dir"],
                         desktop=_checked(self.controls[ID_OPT_DESKTOP]),
-                        models=self.selected_models(),
                         progress=self.set_progress,
                     )
                 else:
@@ -860,12 +733,6 @@ class NativeWizard:
                     self.refresh_disk()
             elif cid == ID_DIR_EDIT and (wparam >> 16) == 0x0300:  # EN_CHANGE
                 self.refresh_disk()
-            elif cid == ID_PRESET_BALANCED:
-                self._apply_preset("balanced")
-            elif cid == ID_PRESET_HIGH:
-                self._apply_preset("high_recall")
-            elif ID_MODEL_CHECK_BASE <= cid < ID_MODEL_SIZE_BASE:
-                self.sync_models()
             return 0
         if msg == WM_APP_PROGRESS:
             return 0

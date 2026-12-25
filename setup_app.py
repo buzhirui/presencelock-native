@@ -28,97 +28,12 @@ from winreg import (
 )
 
 APP_NAME = "PresenceLock"
-APP_VERSION = "2.1.21"
+APP_VERSION = "2.1.22"
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\PresenceLock"
 DEFAULT_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")),
                            "Programs", "PresenceLock")
 
-# 可选模型目录：YOLO 核心档按检测到的 GPU 选择，人脸/姿态增补组件按需勾选。
-# 所有模型在安装阶段联网下载，从而把模型从安装包中剥离。
-MODEL_CATALOG = {
-    "dgpu": {
-        "label": "独显 · 高精度人体模型（YOLOv8s）",
-        "file": "yolov8s.onnx",
-        "url": "https://modelscope.cn/models/CVHub520/yolov8s/resolve/master/yolov8s.onnx",
-        "size": 44824458,
-        "desc": "独显推理：更大更准，侧身 / 暗光 / 远距离更稳",
-        "tier": "core",
-    },
-    "igpu": {
-        "label": "集显 · 均衡模型（YOLOv8n）",
-        "file": "yolov8n.onnx",
-        "url": "https://modelscope.cn/models/CVHub520/yolov8n/resolve/master/yolov8n.onnx",
-        "size": 12805802,
-        "desc": "与 CPU 共用同一文件（内部档位，不单独显示）",
-        "tier": "hidden",
-    },
-    "cpu": {
-        "label": "集显 / CPU · 通用人体模型（YOLOv8n）",
-        "file": "yolov8n.onnx",
-        "url": "https://modelscope.cn/models/CVHub520/yolov8n/resolve/master/yolov8n.onnx",
-        "size": 12805802,
-        "desc": "集显与纯 CPU 共用，体积小、常驻省电",
-        "tier": "core",
-    },
-    "scrfd": {
-        "label": "人脸增强 · SCRFD 2.5G",
-        "file": "scrfd_2.5g_640.onnx",
-        "url": "https://bj.bcebos.com/paddlehub/fastdeploy/scrfd_2.5g_shape640x640.onnx",
-        "size": 2702165,
-        "desc": "替代内置 YuNet：侧脸 / 小脸 / 遮挡更准，同样走 DirectML",
-        "tier": "addon",
-    },
-    "pose": {
-        "label": "姿态兜底 · YOLOv8n-pose",
-        "file": "yolov8n-pose.onnx",
-        "url": "https://modelscope.cn/models/Xenova/yolov8n-pose/resolve/master/onnx/model.onnx",
-        "size": 13484153,
-        "desc": "用人体骨架关键点确认存在，减少背身 / 半遮挡时的误判",
-        "tier": "addon",
-    },
-    "ir": {
-        "label": "红外辅助（无需下载模型）",
-        "file": "",
-        "url": "",
-        "size": 0,
-        "desc": "开启红外摄像头辅助通道，暗光 / 关灯时多一路信号",
-        "tier": "addon",
-    },
-}
-MODEL_ORDER = ("dgpu", "igpu", "cpu", "scrfd", "pose", "ir")
-CORE_KEYS = ("dgpu", "cpu")
-ADDON_KEYS = ("scrfd", "pose", "ir")
-
-
-def detect_gpu_options():
-    """返回 {'discrete': {...}|None, 'integrated': {...}|None}。"""
-    out = {"discrete": None, "integrated": None}
-    try:
-        import gpu_select
-        gpus = gpu_select.list_physical_gpus()
-    except Exception:
-        return out
-    for g in gpus:
-        key = "discrete" if g.get("discrete") else "integrated"
-        if out[key] is None:
-            out[key] = {"name": g.get("name", ""), "vendor": g.get("vendor", "")}
-    return out
-
-
-def core_model_keys(gpus=None):
-    """核心 YOLO 档位（集显与 CPU 共用同一模型文件，合并为一个勾选项）。"""
-    gpus = gpus or detect_gpu_options()
-    keys = []
-    if gpus.get("discrete"):
-        keys.append("dgpu")
-    keys.append("cpu")
-    return keys
-
-
-def available_model_keys(gpus=None):
-    """按本机硬件返回全部可勾选项：核心 YOLO 档 + 按需增补组件。"""
-    return list(core_model_keys(gpus)) + list(ADDON_KEYS)
-
+# 模型清单归主程序 cpp/models.cpp 所有；安装器不携带也不下载模型。
 
 # ------------------------------------------------------------------ 工具
 
@@ -358,9 +273,9 @@ def stop_running_app(install_dir: str) -> None:
 
 # ------------------------------------------------------------------ 安装 / 卸载
 
-# 执行解压、模型下载、快捷方式与注册表写入
+# 执行解压、配置初始化、快捷方式与注册表写入
 def do_install(install_dir: str, desktop: bool = True, shortcuts: bool = True,
-               models=None, progress=None) -> None:
+               progress=None) -> None:
     # 向安装向导回调进度文本与百分比
     def report(text, pct=None):
         if progress:
@@ -449,44 +364,29 @@ def do_install(install_dir: str, desktop: bool = True, shortcuts: bool = True,
         if os.path.isdir(p):
             shutil.rmtree(p, ignore_errors=True)
 
-    # 安装阶段不下载模型：只按所选档位写入配置，模型文件由主程序首次运行时按需下载。
-    # 这样 winget / 自动化静默安装无需联网访问模型站点，也不会因下载失败中断；
-    # 覆盖安装保留用户已下载的模型文件，不清理旧 .onnx。
-    gpus = detect_gpu_options()
-    if models is None:
-        model_keys = available_model_keys(gpus)
-    else:
-        model_keys = [k for k in MODEL_ORDER if k in models]
-    if not any(k in CORE_KEYS for k in model_keys):
-        raise RuntimeError("请至少选择一个核心人体模型")
-    report("已写入模型配置（首次启动程序时按需下载）", 90)
+    # 安装阶段不下载模型，也不覆盖用户模型配置：
+    # 全新安装写入空模型选择与首次运行引导标记；覆盖安装完整保留用户配置、已选模型与版本标记。
+    # 新增模型选择、程序适配模型版本升级、新功能说明均由新版本主程序启动时引导处理。
+    report("保留/初始化配置（首次启动程序时引导选择模型）", 90)
     try:
-        with open(cfg_path, "r", encoding="utf-8") as f:
-            cfg = json.load(f)
-        if not isinstance(cfg, dict):
+        if os.path.isfile(cfg_path):
+            with open(cfg_path, "r", encoding="utf-8") as f:
+                cfg = json.load(f)
+            if not isinstance(cfg, dict):
+                cfg = {}
+        else:
             cfg = {}
         cfg.setdefault("sample_truth_window", cfg.get("input_window", 2.0))
-        installed = [k for k in model_keys if k in ("dgpu", "igpu", "cpu", "scrfd", "pose")]
-        # 通用档与集显共用 yolov8n.onnx：勾选一次即在程序内同时开放集显与 CPU 选项
-        if "cpu" in installed and gpus.get("integrated") and "igpu" not in installed:
-            installed.append("igpu")
-        installed = [k for k in MODEL_ORDER if k in installed]
-        cfg["installed_models"] = installed
-        cfg["model_paths"] = {k: "models/" + MODEL_CATALOG[k]["file"]
-                              for k in installed if MODEL_CATALOG[k]["file"]}
-        if cfg.get("compute_device") not in installed or cfg.get("compute_device") not in CORE_KEYS:
-            cfg["compute_device"] = next((k for k in installed if k in CORE_KEYS), "cpu")
-        cfg["gpu_pref"] = {"dgpu": 2, "igpu": 1, "cpu": 0}.get(cfg["compute_device"], 0)
-        cfg["face_model"] = "scrfd" if "scrfd" in installed else "yunet"
-        cfg.setdefault("detectors", {})
-        cfg["detectors"]["POSE"] = "pose" in installed
-        cfg["use_ir"] = "ir" in model_keys
-        cfg["model_preset"] = ("high_recall" if ("scrfd" in installed and "pose" in installed)
-                               else "balanced")
+        cfg.setdefault("installed_models", [])
+        cfg.setdefault("model_paths", {})
+        cfg.setdefault("onboarding_done", False)
+        cfg.setdefault("last_seen_version", "")
+        cfg.setdefault("model_catalog_version", "")
+        cfg.setdefault("model_versions", {})
         with open(cfg_path, "w", encoding="utf-8") as f:
             json.dump(cfg, f, ensure_ascii=False, indent=1)
     except Exception as exc:
-        report(f"写入模型配置失败: {exc}", 90)
+        report(f"写入配置失败: {exc}", 90)
 
     ico = icon_file()
     if ico and os.path.isfile(ico):
@@ -589,24 +489,19 @@ def do_uninstall(install_dir: str, shortcuts: bool = True) -> None:
 def _run_native_wizard(uninstall: bool, install_dir: str) -> int:
     """Windows 原生 Win32 多步安装向导，免提权、无 Electron 解压等待。"""
     existing = detect_existing_install()
-    gpus = detect_gpu_options()
-    keys = available_model_keys(gpus)
-    core_keys = core_model_keys(gpus)
-    addon_keys = list(ADDON_KEYS)
-    model_mb = sum(MODEL_CATALOG[k]["size"] for k in core_keys) / 1048576
 
-    # disk 输出 Info 级日志
+    # 查询目标分区可用空间
     def disk_info(d):
         try:
             free_gb = shutil.disk_usage(d or os.path.expanduser("~")).free / (1024 ** 3)
         except OSError:
             free_gb = 0.0
-        return {"required_mb": 60.0 + model_mb, "free_gb": round(free_gb, 1)}
+        return {"required_mb": 60.0, "free_gb": round(free_gb, 1)}
 
     ctx = {}
 
     # 生成安装前确认页的摘要文本
-    def ready_summary(chosen, size_mb, desktop, launch):
+    def ready_summary(desktop, launch):
         # 用户在「选择安装位置」页可能修改了目录，必须读取向导当前值而非初始默认值
         current_dir = ctx.get("install_dir") or install_dir
         overwriting = (bool(existing) and
@@ -614,8 +509,8 @@ def _run_native_wizard(uninstall: bool, install_dir: str) -> int:
                        os.path.normcase(os.path.abspath(existing)))
         return (
             f"安装目录：{current_dir}\n"
-            f"安装方式：{'覆盖安装（保留原有配置与留样）' if overwriting else '全新安装'}\n"
-            f"推理模型：{chosen}（首次启动下载约 {size_mb:.1f} MB）\n"
+            f"安装方式：{'覆盖安装（保留原有配置、模型与留样）' if overwriting else '全新安装'}\n"
+            f"推理模型：首次启动程序时扫描本机并推荐、选择下载\n"
             f"附加任务：{'创建桌面快捷方式' if desktop else '不创建桌面快捷方式'}；"
             f"{'安装完成后运行 PresenceLock' if launch else '安装完成后不自动运行'}"
         )
@@ -639,8 +534,6 @@ def _run_native_wizard(uninstall: bool, install_dir: str) -> int:
         steps = {
             "dir": {"title": "选择安装位置", "sub": "选择 PresenceLock 的安装文件夹。",
                     "next": "下一步(N) >", "prev": False},
-            "models": {"title": "选择检测方案", "sub": "选择一键推荐方案，或按需增补检测组件。",
-                       "next": "下一步(N) >", "prev": True},
             "options": {"title": "附加选项", "sub": "选择要执行的附加任务。",
                         "next": "下一步(N) >", "prev": True},
             "ready": {"title": "准备安装", "sub": "安装程序已准备好开始安装。",
@@ -658,15 +551,10 @@ def _run_native_wizard(uninstall: bool, install_dir: str) -> int:
         "icon": icon_file(),
         "install_dir": install_dir,
         "dir_desc": dir_desc,
-        "finish_desc": (lambda: f"安装完成，PresenceLock 已安装到\n{ctx['install_dir']}。"
-                                "点击「完成(F)」关闭向导。"),
+        "finish_desc": (lambda: f"安装完成，PresenceLock 已安装到\n{ctx['install_dir']}。\n"
+                                "首次启动程序时会扫描本机并引导选择、下载检测模型。"),
         "uninstall_dir": install_dir,
         "can_launch": not uninstall,
-        "gpus": gpus,
-        "model_catalog": MODEL_CATALOG,
-        "available_models": keys,
-        "core_models": core_keys,
-        "addon_models": addon_keys,
         "steps": steps,
         "disk_info": disk_info,
         "ready_summary": ready_summary,
@@ -683,8 +571,6 @@ def main() -> int:
     parser.add_argument("--uninstall", action="store_true", help="卸载模式")
     parser.add_argument("--no-gui", action="store_true", help="静默模式")
     parser.add_argument("--no-shortcuts", action="store_true", help="不创建/删除快捷方式")
-    parser.add_argument("--models", default=None,
-                        help="静默安装时指定模型档位，逗号分隔：dgpu,igpu,cpu")
     parser.add_argument("--restart-app", action="store_true",
                         help="静默安装完成后重新启动 PresenceLock（供自动更新使用）")
     parser.add_argument("--cleanup-self", action="store_true", help=argparse.SUPPRESS)
@@ -739,8 +625,7 @@ def main() -> int:
     # 覆盖安装时默认沿用原有安装路径，而不是重置到 DEFAULT_DIR
     target = args.install_dir or detect_existing_install() or DEFAULT_DIR
     if args.no_gui:
-        chosen = [k.strip() for k in args.models.split(",") if k.strip()] if args.models else None
-        do_install(target, desktop=False, shortcuts=not args.no_shortcuts, models=chosen)
+        do_install(target, desktop=False, shortcuts=not args.no_shortcuts)
         if args.restart_app:
             import subprocess
             exe = os.path.join(target, "PresenceLock.exe")

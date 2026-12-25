@@ -1,4 +1,4 @@
-// PresenceLock 2.1.21 · Native — WebView2 宿主实现：本地 HTTPS 资源映射、window.pl 双向消息桥接、托盘菜单与窗口消息循环
+// PresenceLock 2.1.22 · Native — WebView2 宿主实现：本地 HTTPS 资源映射、window.pl 双向消息桥接、托盘菜单与窗口消息循环
 // 文件：ui.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "ui.h"
@@ -191,6 +191,8 @@ const wchar_t* kBridgeScript = LR"JS(
     foregroundProcess: function () { return call('foregroundProcess'); },
     pickExe: function () { return call('pickExe'); },
     recentProcesses: function () { return call('recentProcesses'); },
+    modelManager: function () { return call('modelManager'); },
+    saveModels: function (o) { return call('saveModels', o); },
     checkUpdate: function () { return call('checkUpdate'); },
     applyUpdate: function () { return call('applyUpdate'); }
   };
@@ -439,22 +441,23 @@ void Ui::push_theme() {
 }
 
 // 向前端推送初始设备信息（摄像头、显卡、版本）
-void Ui::send_hello(const MonitorState& s) {
-  json cameras = json::array();
-  for (const auto& c : s.cameras) {
-    cameras.push_back({{"index", c.index}, {"name", c.name},
-                       {"hello_supported", c.hello_supported}});
+// 序列化摄像头列表供前端下拉框使用
+static json cameras_json(const std::vector<CameraInfo>& list) {
+  json out = json::array();
+  for (const auto& c : list) {
+    out.push_back({{"index", c.index}, {"name", c.name},
+                   {"hello_supported", c.hello_supported}});
   }
+  return out;
+}
+
+void Ui::send_hello(const MonitorState& s) {
+  json cameras = cameras_json(s.cameras);
   json gpus = json::array();
   for (const auto& g : s.gpus) {
-    std::string low = to_lower(g);
-    bool discrete = low.find("nvidia") != std::string::npos ||
-                    low.find("rtx") != std::string::npos ||
-                    low.find("radeon") != std::string::npos ||
-                    low.find("geforce") != std::string::npos ||
-                    (low.find("intel") == std::string::npos && low.find("microsoft") == std::string::npos);
-    gpus.push_back({{"name", g}, {"discrete", discrete}});
+    gpus.push_back({{"name", g}, {"discrete", is_discrete_gpu(g)}});
   }
+  last_cameras_sig_ = cameras.dump();
   log_info("WebView2 推送 hello: cameras=" + std::to_string(cameras.size()) +
            " gpus=" + std::to_string(gpus.size()));
   post_json({{"type", "hello"},
@@ -466,6 +469,26 @@ void Ui::send_hello(const MonitorState& s) {
              {"compute_backend", s.backend.empty() ? "ONNX Runtime" : s.backend},
              {"cameras", cameras},
              {"gpus", gpus}});
+}
+
+// 向前端推送首次运行引导 / 更新须知 / 模型下载进度消息（未就绪时先缓存）
+void Ui::push_setup(const json& msg) {
+  {
+    std::lock_guard<std::mutex> lk(send_mu_);
+    setup_queue_.push_back(msg);
+  }
+  flush_setup_queue();
+}
+
+// WebView2 就绪后按序推送缓存的引导/更新须知消息，避免启动竞态丢消息
+void Ui::flush_setup_queue() {
+  if (!webview_ready_) return;
+  std::vector<json> pending;
+  {
+    std::lock_guard<std::mutex> lk(send_mu_);
+    pending.swap(setup_queue_);
+  }
+  for (const auto& m : pending) post_json(m);
 }
 
 // 把最新状态应用到界面控件
@@ -495,6 +518,15 @@ void Ui::apply_state(const MonitorState& s) {
       post_json({{"type", "config"}, {"config", s.config},
                  {"enabled", s.enabled}, {"inspect", s.inspect}, {"debug", s.debug}});
     }
+  }
+
+  // 摄像头列表在 hello 之后才就绪时（例如首次引导完成后），增量推送刷新下拉框
+  json cameras = cameras_json(s.cameras);
+  std::string cam_sig = cameras.dump();
+  if (hello_sent_ && cam_sig != last_cameras_sig_) {
+    last_cameras_sig_ = cam_sig;
+    log_info("摄像头列表已刷新：" + std::to_string(cameras.size()) + " 个设备");
+    post_json({{"type", "cameras"}, {"cameras", cameras}});
   }
 
   post_json({{"type", "state"},
@@ -693,6 +725,12 @@ void Ui::on_invoke(int id, const std::string& method, const json& arg) {
       ok = reinterpret_cast<INT_PTR>(r) > 32;
     }
     reply(id, {{"ok", ok}});
+  } else if (method == "modelManager") {
+    reply(id, app_->model_manager_data());
+  } else if (method == "saveModels") {
+    json models = arg.is_object() && arg.contains("models") && arg["models"].is_array()
+                      ? arg["models"] : json::array();
+    reply(id, app_->save_model_selection(models));
   } else if (method == "foregroundProcess") {
     std::string exe, path;
     bool ok = recent_foreign_process(last_fg_exe_, last_fg_path_, exe, path);
@@ -733,11 +771,11 @@ void Ui::on_invoke(int id, const std::string& method, const json& arg) {
     int r = MessageBoxW(hwnd_, msg.c_str(), L"应用推荐参数", MB_YESNO | MB_ICONQUESTION);
     reply(id, r == IDYES);
   } else if (method == "restartDialog") {
-    std::string label = arg.value("label", "新的推理设备");
-    std::wstring msg = L"推理设备已切换为「" + to_wide(label) +
-        L"」\n\n需要重启程序才能切换到对应的物理显卡 / 推理后端。点击下方按钮立即重启，"
-        L"重启期间存在检测会短暂暂停。";
-    MessageBoxW(hwnd_, msg.c_str(), L"重启以切换推理设备", MB_OK | MB_ICONINFORMATION);
+    // 必需重启场景：仅提供「确定」按钮，由前端紧接着调用 restart()
+    std::wstring msg = to_wide(arg.value("message",
+        "需要重启程序才能应用新的模型配置。点击下方按钮立即重启，重启期间存在检测会短暂暂停。"));
+    std::wstring title = to_wide(arg.value("title", "需要重启以应用模型配置"));
+    MessageBoxW(hwnd_, msg.c_str(), title.c_str(), MB_OK | MB_ICONINFORMATION);
     reply(id, true);
   } else if (method == "restart") {
     reply(id, {{"ok", true}});
@@ -767,10 +805,12 @@ void Ui::on_cmd(const json& cmd) {
   std::string c = cmd["cmd"].get<std::string>();
   if (c == "__bridge_ready") {
     log_info("WebView2 前端桥接已就绪");
+    flush_setup_queue();
     return;
   }
   if (c == "__ui_ready") {  // 前端脚本加载完毕，此时推送 hello 与初始状态
     log_info("WebView2 页面初始化完成，等待导航完成后推送 hello");
+    flush_setup_queue();
     return;
   }
   if (c == "set_enabled") {
@@ -789,6 +829,12 @@ void Ui::on_cmd(const json& cmd) {
     post_json(review_payload(cmd.value("action", "list"),
                              cmd.value("sample", ""), cmd.value("label", ""),
                              cmd.value("view", "raw")));
+  } else if (c == "finishOnboarding") {
+    app_->finish_onboarding(cmd.contains("models") ? cmd["models"] : json::array());
+  } else if (c == "ackWhatsNew") {
+    app_->ack_whats_new();
+  } else if (c == "showWhatsNew") {
+    app_->show_whats_new();
   } else if (c == "sample_stats") {
     post_json({{"type", "state"}, {"data", {
         {"enabled", state_.enabled}, {"debug", state_.debug},

@@ -32,8 +32,16 @@ jobs:
           Invoke-WebRequest -Uri "https://github.com/${{ github.repository }}/releases/download/build-deps/deps_win64.zip" -OutFile $zip
           Expand-Archive -Path $zip -DestinationPath '_deps' -Force
 
+      # 版本只在打包时升级：push main 仅编译验证不升版，打 v* 标签时按标签统一升版打包
       - name: Build native app and setup
-        run: python build_native.py
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            $ver = $env:GITHUB_REF_NAME.TrimStart('v')
+            python build_native.py --release --set $ver --note "发布 $env:GITHUB_REF_NAME"
+          } else {
+            python build_native.py
+          }
 
       - name: Generate SHA256SUMS
         shell: pwsh

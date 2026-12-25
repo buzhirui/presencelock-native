@@ -23,6 +23,7 @@
       <button class="nav-item active" data-page="console" type="button">控制台</button>
       <button class="nav-item" data-page="game" type="button">游戏模式</button>
       <button class="nav-item" data-page="samples" type="button">样本学习</button>
+      <button class="nav-item" data-page="models" type="button">模型管理</button>
     </nav>
     <div class="sidebar-foot">
       <button class="nav-item" data-page="about" type="button">关于</button>
@@ -45,7 +46,7 @@
           </div>
           <div class="divider"></div>
           <div class="mon-wrap">
-            <div class="mon" style="width:400px">
+            <div class="mon">
               <div class="status-row">
                 <span class="mode" id="mode-lbl">监控中</span>
                 <span class="status-main" id="main-status">正在连接摄像头…</span>
@@ -266,12 +267,31 @@
       </div>
     </section>
 
+    <section class="page" id="page-models" hidden>
+      <div class="page-head">模型管理</div>
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <div class="card-title">检测模型</div>
+            <div class="card-sub" id="model-manager-sub">选择要启用的模型，新增项会自动下载</div>
+          </div>
+          <div class="btn-row">
+            <button class="btn" id="btn-model-refresh" type="button">刷新状态</button>
+            <button class="btn primary" id="btn-model-save" type="button">保存并应用</button>
+          </div>
+        </div>
+        <div class="divider"></div>
+        <div class="model-list" id="model-manager-list"></div>
+        <div class="hint" id="model-manager-tip">至少保留一个核心人体模型；取消勾选仅停用该模型，不会删除已下载文件。保存并应用后立即生效并同步检测组合；仅当切换核心推理设备（独显 / 集显 / CPU）时会弹窗重启程序。带「新版新增」标记的模型是新版程序新增的可选模型。</div>
+      </div>
+    </section>
+
     <section class="page" id="page-about" hidden>
       <div class="card about-card">
         <div class="card-title">关于 PresenceLock</div>
         <div class="card-sub">摄像头存在检测 · 持续无人自动锁屏</div>
         <div class="divider"></div>
-        <div class="kv"><span>版本</span><span id="about-version">2.1.21 · Native</span></div>
+        <div class="kv"><span>版本</span><span id="about-version">2.1.22 · Native</span></div>
         <div class="kv"><span>判定规则</span><span>YOLOv8 + 人脸 / 姿态双通道确认（AND）</span></div>
         <div class="kv"><span>模型</span><span id="about-model">models/yolov8n.onnx</span></div>
         <div class="kv"><span>配置文件</span><span id="about-config">程序目录/config.json</span></div>
@@ -288,6 +308,7 @@
           <button class="btn primary" id="btn-apply-update" type="button" hidden>立即更新</button>
           <button class="btn" id="btn-open-log" type="button">打开日志目录</button>
           <button class="btn" id="btn-about-samples" type="button">打开样本目录</button>
+          <button class="btn" id="btn-about-changelog" type="button">查看版本说明</button>
         </div>
       </div>
     </section>
@@ -319,6 +340,38 @@
       <div class="btn-row">
         <button class="btn primary" id="btn-rule-save" type="button">添加</button>
         <button class="btn" id="btn-rule-cancel" type="button">取消</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="modal-mask" id="setup-mask" hidden>
+  <div class="modal setup-modal" role="dialog" aria-modal="true" aria-labelledby="setup-title">
+    <div class="modal-head">
+      <div>
+        <div class="card-title" id="setup-title">欢迎使用 PresenceLock</div>
+        <div class="card-sub" id="setup-sub">首次运行引导</div>
+      </div>
+      <span class="head-label" id="setup-step-label"></span>
+    </div>
+    <div class="modal-body">
+      <div id="setup-step-onboarding" hidden>
+        <div class="setup-scan" id="setup-scan"></div>
+        <div class="modal-label" style="margin-top:12px">选择检测模型（已按本机配置推荐）</div>
+        <div class="model-list" id="setup-model-list"></div>
+        <div class="setup-progress" id="setup-progress" hidden>
+          <div class="learn-progress-bar" id="setup-progress-bar"></div>
+        </div>
+        <div class="hint" id="setup-progress-label"></div>
+      </div>
+      <div id="setup-step-whatsnew" hidden>
+        <div class="setup-whatsnew" id="setup-whatsnew-list"></div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <span class="hint" id="setup-foot-tip"></span>
+      <div class="btn-row">
+        <button class="btn primary" id="btn-setup-finish" type="button" hidden>下载所选并开始使用</button>
+        <button class="btn primary" id="btn-setup-ack" type="button" hidden>我知道了</button>
       </div>
     </div>
   </div>

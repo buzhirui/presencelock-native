@@ -1,4 +1,4 @@
-// PresenceLock 2.1.21 · Native — 屏幕亮度提醒器 ScreenDimmer 声明（锁屏前渐暗提示）
+// PresenceLock 2.1.22 · Native — 屏幕亮度提醒器 ScreenDimmer 声明（锁屏前渐暗提示）
 // 文件：dimmer.h（由 build_native.py / MSVC x64 编译）
 
 #pragma once

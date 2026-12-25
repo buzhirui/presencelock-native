@@ -1,4 +1,4 @@
-// PresenceLock 2.1.21 · Native — 主应用实现：监控主循环、锁屏判定与倒计时、摄像头/游戏模式/更新调度、配置补丁与状态推送
+// PresenceLock 2.1.22 · Native — 主应用实现：监控主循环、锁屏判定与倒计时、摄像头/游戏模式/更新调度、配置补丁与状态推送
 // 文件：app.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "app.h"
@@ -7,6 +7,8 @@
 #include "models.h"
 #include "pose.h"
 #include "yolo.h"
+
+#include <unordered_set>
 
 namespace pl {
 
@@ -17,6 +19,85 @@ std::string device_label(const std::string& dev) {
   if (dev == "igpu") return "集显（省电）";
   if (dev == "cpu") return "CPU";
   return "自动";
+}
+// 把模型规格序列化为前端引导页所需字段
+json spec_json(const ModelSpec& s) {
+  return {{"key", s.key}, {"file", s.file}, {"size", s.size},
+          {"version", s.version}, {"title", s.title}, {"desc", s.desc},
+          {"category", s.category}, {"visible", s.visible}};
+}
+// 从前端传来的模型键数组提取有效键
+std::vector<std::string> keys_from_json(const json& arr) {
+  std::vector<std::string> out;
+  if (!arr.is_array()) return out;
+  for (const auto& v : arr) {
+    if (v.is_string() && find_model_spec(v.get<std::string>())) {
+      out.push_back(v.get<std::string>());
+    }
+  }
+  return out;
+}
+// 从 "2.1.22 · Native" 中取出纯版本号
+std::string version_core(const std::string& v) {
+  size_t p = v.find_first_not_of("vV");
+  if (p == std::string::npos) return "";
+  size_t e = v.find_first_of(" ·-", p);
+  return v.substr(p, e == std::string::npos ? std::string::npos : e - p);
+}
+// 判断本机是否具备独立显卡
+bool has_discrete_gpu() {
+  for (const auto& g : list_physical_gpus()) {
+    if (pl::is_discrete_gpu(g)) return true;
+  }
+  return false;
+}
+// 按固定顺序规整模型键集合
+std::vector<std::string> order_model_keys(const std::vector<std::string>& keys) {
+  std::vector<std::string> ordered;
+  for (const char* k : {"dgpu", "igpu", "cpu", "scrfd", "pose"}) {
+    if (std::find(keys.begin(), keys.end(), k) != keys.end()) ordered.push_back(k);
+  }
+  return ordered;
+}
+// 是否包含核心人体模型
+bool has_core_model(const std::vector<std::string>& keys) {
+  return std::any_of(keys.begin(), keys.end(), [](const std::string& k) {
+    return k == "dgpu" || k == "igpu" || k == "cpu";
+  });
+}
+// 按已选模型集合选择核心推理设备；当前设备合法时保持不变
+std::string choose_core_device(const std::vector<std::string>& ordered,
+                               const std::string& current) {
+  if (std::find(ordered.begin(), ordered.end(), current) != ordered.end() &&
+      (current == "dgpu" || current == "igpu" || current == "cpu")) {
+    return current;
+  }
+  for (const char* k : {"dgpu", "igpu", "cpu"}) {
+    if (std::find(ordered.begin(), ordered.end(), k) != ordered.end()) return k;
+  }
+  return "cpu";
+}
+// 写入程序适配的模型路径与版本绑定（含 igpu/cpu 共用文件）
+void write_model_bindings(Config& cfg, const std::vector<std::string>& ordered) {
+  cfg.data["model_paths"] = json::object();
+  cfg.data["model_versions"] = json::object();
+  for (const auto& k : ordered) {
+    const ModelSpec* s = find_model_spec(k);
+    if (!s) continue;
+    cfg.data["model_paths"][k] = std::string("models/") + s->file;
+    cfg.data["model_versions"][k] = s->version;
+    // 集显与 CPU 共用 yolov8n.onnx，仅选 igpu 时也补齐 cpu 路径绑定
+    if (k == "igpu" && std::find(ordered.begin(), ordered.end(), "cpu") == ordered.end()) {
+      cfg.data["model_paths"]["cpu"] = std::string("models/") + s->file;
+      cfg.data["model_versions"]["cpu"] = s->version;
+    }
+  }
+}
+// 按人脸与姿态通道推导检测组合预设
+std::string preset_from_selection(bool scrfd, bool pose) {
+  return scrfd && pose ? "high_recall"
+       : scrfd ? "face_enhanced"
+       : pose ? "pose_guard" : "balanced";
 }
 }  // namespace
 
@@ -48,32 +129,22 @@ int App::run(bool tray_only, bool startup_delay) {
   log_info("阶段：首次推送状态");
   post_state(state_snapshot());
 
-  // 模型按需下载、检测器与摄像头初始化、监控循环均在后台线程执行，保持界面立即可用
-  startup_thread_ = std::thread([this] {
-    log_info("阶段：检查检测模型");
-    ensure_models(cfg_, cfg_.update_proxy(), [this] { return stop_.load(); });
-    if (stop_.load()) return;
-    log_info("阶段：加载检测器");
-    build_detector();
-    log_info("阶段：初始化摄像头");
-    init_camera();
-    log_info("阶段：摄像头完成");
-    {
-      int pref = pref_from_device(cfg_.compute_device());
-      if (pref) apply_gpu_preference(pref);
+  // 首次安装：进入应用内引导，扫描本机信息、推荐模型并由用户选择下载
+  // 更新后：比对版本说明与程序适配模型清单，单步展示新功能与变化
+  bool first_run = !cfg_.data.value("onboarding_done", false);
+  if (first_run) {
+    log_info("阶段：首次运行引导");
+    start_onboarding();
+  } else {
+    sync_model_catalog();  // 程序适配版本升级时更新绑定路径，由 ensure_models 自动替换
+    startup_thread_ = std::thread([this] { start_detection(); });
+    std::string cur = version_core(app_version_);
+    std::string seen = cfg_.data.value("last_seen_version", std::string(""));
+    std::string cat = cfg_.data.value("model_catalog_version", std::string(""));
+    if (seen.empty() || compare_version(cur, seen) > 0 || cat != model_catalog_version()) {
+      start_update_notice();
     }
-    log_info("YOLO 推理后端：" + (detector_ ? detector_->backend() : "不可用") +
-             "（设备=" + cfg_.compute_device() + "）");
-    log_info("人脸推理后端：" + FaceRuntime::instance().backend() +
-             "（" + (FaceRuntime::instance().kind() == "scrfd" ? "SCRFD" : "YuNet") + "）");
-    if (PoseRuntime::instance().ready())
-      log_info("姿态推理后端：" + PoseRuntime::instance().backend() + "（YOLOv8n-pose）");
-    if (cfg_.efficiency_mode() && !cfg_.full_speed()) set_efficiency_mode(true);
-    log_info("PresenceLock 后端已启动（日志写入样本目录）");
-    post_state(state_snapshot());
-    log_info("阶段：启动监控线程");
-    monitor_loop();
-  });
+  }
   if (cfg_.auto_update()) {
     std::thread([this] {
       std::this_thread::sleep_for(std::chrono::seconds(6));
@@ -88,8 +159,373 @@ int App::run(bool tray_only, bool startup_delay) {
   return 0;
 }
 
+// 比较两个 x.y.z 版本号，a>b 返回正数，a<b 返回负数，相等返回 0
+int App::compare_version(const std::string& a, const std::string& b) {
+  auto parts = [](const std::string& v) {
+    std::vector<int> out;
+    std::string cur;
+    for (char ch : v) {
+      if (ch >= '0' && ch <= '9') cur.push_back(ch);
+      else if (!cur.empty()) { out.push_back(std::atoi(cur.c_str())); cur.clear(); }
+    }
+    if (!cur.empty()) out.push_back(std::atoi(cur.c_str()));
+    while (out.size() < 3) out.push_back(0);
+    return out;
+  };
+  auto pa = parts(a), pb = parts(b);
+  for (size_t i = 0; i < 3; ++i) {
+    if (pa[i] != pb[i]) return pa[i] > pb[i] ? 1 : -1;
+  }
+  return 0;
+}
+
+// 读取随程序打包的版本变更说明
+json App::read_changelog() const {
+  std::string path = join_path(app_dir(), "resources\\ui\\changelog.json");
+  std::ifstream f(fs::u8path(path), std::ios::binary);
+  if (!f) return json::object();
+  std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  json j = json::parse(text, nullptr, false);
+  return j.is_discarded() ? json::object() : j;
+}
+
+// 将程序适配的模型清单写入配置（路径与版本），不覆盖用户已选模型集合与预设
+void App::sync_model_catalog() {
+  std::lock_guard<std::mutex> lk(cfg_mu_);
+  json paths = cfg_.data.value("model_paths", json::object());
+  json versions = cfg_.data.value("model_versions", json::object());
+  if (!paths.is_object()) paths = json::object();
+  if (!versions.is_object()) versions = json::object();
+  for (const auto& key : cfg_.installed_models()) {
+    const ModelSpec* spec = find_model_spec(key);
+    if (!spec) continue;
+    paths[key] = std::string("models/") + spec->file;
+    versions[key] = spec->version;
+  }
+  std::string cat = model_catalog_version();
+  if (paths != cfg_.data.value("model_paths", json::object()) ||
+      versions != cfg_.data.value("model_versions", json::object()) ||
+      cat != cfg_.data.value("model_catalog_version", std::string(""))) {
+    cfg_.data["model_paths"] = paths;
+    cfg_.data["model_versions"] = versions;
+    cfg_.data["model_catalog_version"] = cat;
+    cfg_.save();
+  }
+}
+
+// 读取当前版本变更说明中声明的全新模型键；未声明则表示本版无新增模型
+std::vector<std::string> App::new_model_keys() const {
+  json all = read_changelog();
+  std::string cur = version_core(app_version_);
+  std::vector<std::string> out;
+  if (!all.is_object() || !all.contains("versions") || !all["versions"].is_array()) return out;
+  for (const auto& e : all["versions"]) {
+    if (e.value("version", "") != cur) continue;
+    if (e.contains("new_models") && e["new_models"].is_array()) {
+      for (const auto& v : e["new_models"]) {
+        if (!v.is_string()) continue;
+        std::string key = v.get<std::string>();
+        const ModelSpec* s = find_model_spec(key);
+        if (s && s->visible && std::find(out.begin(), out.end(), key) == out.end())
+          out.push_back(key);
+      }
+    }
+    break;
+  }
+  return out;
+}
+
+// 推送单条模型下载进度
+void App::push_setup_progress(const std::string& key, int done, int total, bool ok) {
+  if (ui_) {
+    ui_->push_setup({{"type", "setup_progress"}, {"key", key},
+                     {"done", done}, {"total", total}, {"ok", ok}});
+  }
+}
+
+// 后台下载指定模型并推送进度，完成后回调
+void App::download_and_start(const std::vector<std::string>& keys,
+                             std::function<void()> on_complete) {
+  std::thread([this, keys, on_complete] {
+    Config snapshot;
+    { std::lock_guard<std::mutex> lk(cfg_mu_); snapshot = cfg_; }
+    int done = 0, total = static_cast<int>(keys.size());
+    bool ok = download_models(snapshot, keys, snapshot.update_proxy(),
+        [&](const std::string& key, bool one_ok) {
+          push_setup_progress(key, ++done, total, one_ok);
+        },
+        [this] { return stop_.load(); });
+    if (stop_.load()) return;
+    log_info("引导模型下载结束：" + std::string(ok ? "全部成功" : "存在失败，可稍后重试"));
+    if (on_complete) on_complete();
+  }).detach();
+}
+
+// 后台线程：检查模型、加载检测器、初始化摄像头并启动监控循环
+void App::start_detection() {
+  Config snapshot;
+  { std::lock_guard<std::mutex> lk(cfg_mu_); snapshot = cfg_; }
+  log_info("阶段：检查检测模型");
+  ensure_models(snapshot, snapshot.update_proxy(), [this] { return stop_.load(); });
+  if (stop_.load()) return;
+  log_info("阶段：加载检测器");
+  build_detector();
+  log_info("阶段：初始化摄像头");
+  init_camera();
+  log_info("阶段：摄像头完成");
+  {
+    int pref = pref_from_device(cfg_.compute_device());
+    if (pref) apply_gpu_preference(pref);
+  }
+  std::string backend, device;
+  bool efficiency = false, full_speed = false;
+  {
+    std::lock_guard<std::mutex> dlk(detector_mu_);
+    backend = detector_ ? detector_->backend() : "不可用";
+  }
+  {
+    std::lock_guard<std::mutex> lk(cfg_mu_);
+    device = cfg_.compute_device();
+    efficiency = cfg_.efficiency_mode();
+    full_speed = cfg_.full_speed();
+  }
+  log_info("YOLO 推理后端：" + backend + "（设备=" + device + "）");
+  log_info("人脸推理后端：" + FaceRuntime::instance().backend() +
+           "（" + (FaceRuntime::instance().kind() == "scrfd" ? "SCRFD" : "YuNet") + "）");
+  if (PoseRuntime::instance().ready())
+    log_info("姿态推理后端：" + PoseRuntime::instance().backend() + "（YOLOv8n-pose）");
+  if (efficiency && !full_speed) set_efficiency_mode(true);
+  log_info("PresenceLock 后端已启动（日志写入样本目录）");
+  post_state(state_snapshot());
+  log_info("阶段：启动监控线程");
+  monitor_loop();
+}
+
+// 首次运行引导：扫描 GPU/摄像头并推送模型清单与推荐方案
+void App::start_onboarding() {
+  json gpus = json::array();
+  bool has_dgpu = has_discrete_gpu();
+  for (const auto& g : list_physical_gpus()) {
+    gpus.push_back({ {"name", g}, {"discrete", pl::is_discrete_gpu(g)} });
+  }
+  json cameras = json::array();
+  devices_ = list_camera_devices();  // 引导阶段即回填设备列表，避免完成后短暂显示「未枚举到摄像头」
+  for (const auto& c : devices_) {
+    cameras.push_back({{"index", c.first}, {"name", c.second}});
+  }
+  json models = json::array();
+  for (const auto& s : model_specs()) {
+    if (s.visible) models.push_back(spec_json(s));
+  }
+  if (ui_) {
+    ui_->push_setup({{"type", "onboarding"},
+                     {"gpus", gpus}, {"cameras", cameras},
+                     {"models", models},
+                     {"recommended", recommend_model_keys(has_dgpu)},
+                     {"catalog_version", model_catalog_version()},
+                     {"version", version_core(app_version_)}});
+  }
+}
+
+// 完成首次运行引导：保存所选模型、下载并启动检测
+void App::finish_onboarding(const json& selected) {
+  auto keys = keys_from_json(selected);
+  {
+    std::lock_guard<std::mutex> lk(cfg_mu_);
+    // 至少需要一个核心人体模型；未选时按推荐补齐
+    if (!has_core_model(keys)) keys = recommend_model_keys(has_discrete_gpu());
+    auto ordered = order_model_keys(keys);
+    cfg_.data["installed_models"] = ordered;
+    write_model_bindings(cfg_, ordered);
+    std::string core = choose_core_device(ordered, "cpu");
+    cfg_.data["compute_device"] = core;
+    cfg_.data["gpu_pref"] = pref_from_device(core);
+    bool scrfd = std::find(ordered.begin(), ordered.end(), "scrfd") != ordered.end();
+    bool pose = std::find(ordered.begin(), ordered.end(), "pose") != ordered.end();
+    cfg_.data["face_model"] = scrfd ? "scrfd" : "yunet";
+    cfg_.data["use_ir"] = false;
+    cfg_.data["detectors"]["POSE"] = pose;
+    cfg_.data["model_preset"] = preset_from_selection(scrfd, pose);
+    cfg_.data["model_catalog_version"] = model_catalog_version();
+    cfg_.data["onboarding_done"] = true;
+    cfg_.data["last_seen_version"] = version_core(app_version_);
+    cfg_.save();
+  }
+  devices_ = list_camera_devices();
+  post_state(state_snapshot());
+  if (ui_) ui_->push_setup({{"type", "setup_done"}, {"step", "onboarding"}});
+  download_and_start(keys, [this] {
+    startup_thread_ = std::thread([this] { start_detection(); });
+  });
+}
+
+// 更新后单步提示：展示从上次版本到当前版本的新功能与功能变化
+void App::start_update_notice() {
+  std::string seen = cfg_.data.value("last_seen_version", std::string(""));
+  std::string cur = version_core(app_version_);
+  json entries = json::array();
+  json all = read_changelog();
+  if (all.is_object() && all.contains("versions") && all["versions"].is_array()) {
+    for (const auto& e : all["versions"]) {
+      std::string v = e.value("version", "");
+      if (seen.empty() || compare_version(v, seen) > 0) entries.push_back(e);
+      if (compare_version(v, cur) >= 0) break;
+    }
+  }
+  if (entries.empty()) {
+    entries.push_back({{"version", cur},
+                       {"highlights", json::array({"本次更新修复了若干问题并优化了使用体验"})},
+                       {"changes", json::array()}});
+  }
+  std::unordered_set<std::string> have;
+  {
+    std::lock_guard<std::mutex> lk(cfg_mu_);
+    auto installed = cfg_.installed_models();
+    have.insert(installed.begin(), installed.end());
+  }
+  json new_names = json::array();
+  for (const auto& key : new_model_keys()) {
+    const ModelSpec* s = find_model_spec(key);
+    if (s && !have.count(key)) new_names.push_back(s->title);
+  }
+  last_whats_new_ = {{"type", "whats_new"}, {"from", seen}, {"to", cur},
+                     {"entries", entries}, {"new_models", new_names}};
+  if (ui_) {
+    ui_->push_setup(last_whats_new_);
+  }
+}
+
+// 从「关于」页重新查看最近一次版本说明
+void App::show_whats_new() {
+  if (last_whats_new_.empty()) {
+    std::string cur = version_core(app_version_);
+    json entries = json::array();
+    json all = read_changelog();
+    if (all.is_object() && all.contains("versions") && all["versions"].is_array()) {
+      for (const auto& e : all["versions"]) {
+        entries.push_back(e);
+        if (compare_version(e.value("version", ""), cur) >= 0) break;
+      }
+    }
+    last_whats_new_ = {{"type", "whats_new"}, {"from", ""}, {"to", cur},
+                       {"entries", entries}};
+  }
+  if (ui_) ui_->push_setup(last_whats_new_);
+}
+
+// 用户确认新功能说明：记录已读版本并结束提示（新模型在「模型管理」中查看与选择）
+void App::ack_whats_new() {
+  {
+    std::lock_guard<std::mutex> lk(cfg_mu_);
+    cfg_.data["last_seen_version"] = version_core(app_version_);
+    cfg_.data["model_catalog_version"] = model_catalog_version();
+    cfg_.save();
+  }
+  if (ui_) ui_->push_setup({{"type", "setup_done"}, {"step", "whats_new"}});
+}
+
+// 模型管理：返回全部可选模型规格与当前选择/下载状态
+json App::model_manager_data() const {
+  std::vector<std::string> installed;
+  std::unordered_set<std::string> have;
+  std::string device;
+  std::lock_guard<std::mutex> lk(cfg_mu_);
+  installed = cfg_.installed_models();
+  have.insert(installed.begin(), installed.end());
+  device = cfg_.compute_device();
+  auto rec = recommend_model_keys(has_discrete_gpu());
+  std::unordered_set<std::string> rec_set(rec.begin(), rec.end());
+  std::unordered_set<std::string> new_set;
+  json new_names = json::array();
+  for (const auto& key : new_model_keys()) {
+    if (have.count(key)) continue;
+    new_set.insert(key);
+    const ModelSpec* s = find_model_spec(key);
+    if (s) new_names.push_back(s->title);
+  }
+  json models = json::array();
+  for (const auto& s : model_specs()) {
+    if (!s.visible) continue;
+    json j = spec_json(s);
+    j["selected"] = have.count(s.key) > 0;
+    j["downloaded"] = model_ready(cfg_, s.key);
+    j["recommended"] = rec_set.count(s.key) > 0;
+    j["is_new"] = new_set.count(s.key) > 0;
+    models.push_back(j);
+  }
+  return {{"ok", true}, {"models", models}, {"installed", installed},
+          {"compute_device", device}, {"catalog_version", model_catalog_version()},
+          {"new_models", new_names}};
+}
+
+// 模型管理：保存重选模型；辅助模型动态停用/启用，核心推理设备变更才要求强制重启
+json App::save_model_selection(const json& selected) {
+  auto keys = keys_from_json(selected);
+  if (!has_core_model(keys)) {
+    log_warn("模型管理：至少需要选择一个核心人体模型，已忽略本次保存");
+    return {{"ok", false}, {"reason", "至少需要选择一个核心人体模型"}};
+  }
+  std::vector<std::string> to_download;
+  auto ordered = order_model_keys(keys);
+  std::string old_device, new_device, preset;
+  bool needs_restart = false;
+  {
+    std::lock_guard<std::mutex> lk(cfg_mu_);
+    old_device = cfg_.compute_device();
+    cfg_.data["installed_models"] = ordered;
+    write_model_bindings(cfg_, ordered);
+    for (const auto& k : ordered) {
+      if (!model_ready(cfg_, k)) to_download.push_back(k);
+    }
+    // 核心推理设备变更需要切换物理显卡 / ORT 执行提供程序，必须重启才能完全生效
+    new_device = choose_core_device(ordered, old_device);
+    needs_restart = (new_device != old_device);
+    if (needs_restart) {
+      cfg_.data["compute_device"] = new_device;
+      cfg_.data["gpu_pref"] = pref_from_device(new_device);
+    }
+    bool scrfd = std::find(ordered.begin(), ordered.end(), "scrfd") != ordered.end();
+    bool pose = std::find(ordered.begin(), ordered.end(), "pose") != ordered.end();
+    cfg_.data["face_model"] = scrfd ? "scrfd" : "yunet";
+    cfg_.data["detectors"]["POSE"] = pose;
+    preset = preset_from_selection(scrfd, pose);
+    cfg_.data["model_preset"] = preset;
+    cfg_.data["model_catalog_version"] = model_catalog_version();
+    cfg_.save();
+  }
+  json dl = json::array();
+  for (const auto& k : to_download) dl.push_back(k);
+  log_info("模型管理：已保存 " + std::to_string(ordered.size()) + " 个模型，设备=" +
+           device_label(new_device) + "，组合=" + preset +
+           (needs_restart ? "（核心设备变更，需重启）" : "（动态生效）"));
+  if (ui_) ui_->push_setup({{"type", "setup_done"}, {"step", "model_manager"}});
+  json res = {{"ok", true}, {"needs_restart", needs_restart},
+              {"installed", ordered}, {"compute_device", new_device},
+              {"model_preset", preset}, {"to_download", dl}};
+  if (needs_restart) {
+    res["restart_reason"] = "核心推理设备由「" + device_label(old_device) +
+        "」切换为「" + device_label(new_device) +
+        "」，需要重启程序以切换到对应的物理显卡 / 推理后端。";
+    return res;
+  }
+  // 动态重载检测器：取消的模型立即停用，新增且已缓存的模型立即启用；
+  // 若含未下载模型则后台下载完成后再重载一次，无需重启
+  auto reload = [this] {
+    {
+      std::lock_guard<std::mutex> lk(cfg_mu_);
+      std::lock_guard<std::mutex> dlk(detector_mu_);
+      if (detector_) detector_->configure(cfg_);
+    }
+    post_state(state_snapshot());
+  };
+  if (to_download.empty()) reload();
+  else download_and_start(to_download, reload);
+  return res;
+}
+
 // 按当前配置（预设、推理设备、模型）重建综合存在检测器
 bool App::build_detector() {
+  std::lock_guard<std::mutex> dlk(detector_mu_);
   detector_ = std::make_unique<PersonDetector>(cfg_, debug_.load());
   log_info("YOLO 推理后端：" + detector_->backend() + "（设备=" + cfg_.compute_device() + "）");
   return YoloRuntime::instance().ready();
@@ -223,7 +659,10 @@ MonitorState App::state_snapshot() const {
     s.cameras.push_back(ci);
   }
   s.gpus = list_physical_gpus();
-  s.backend = detector_ ? detector_->backend() : "";
+  {
+    std::lock_guard<std::mutex> dlk(detector_mu_);
+    s.backend = detector_ ? detector_->backend() : "";
+  }
   s.game_mode = game_mode_.load();
   return s;
 }
@@ -252,7 +691,10 @@ void App::set_enabled(bool v) {
 // 开关调试信息输出
 void App::set_debug(bool v) {
   debug_ = v;
-  if (detector_) detector_->set_debug(v);
+  {
+    std::lock_guard<std::mutex> dlk(detector_mu_);
+    if (detector_) detector_->set_debug(v);
+  }
   set_efficiency_mode(game_mode_.load() ||
                       (cfg_.efficiency_mode() && !v && !cfg_.full_speed()));
   post_state(state_snapshot());
@@ -292,8 +734,10 @@ void App::apply_config_patch(const json& patch) {
     }
     cfg_.save();
   }
-  if (patch.contains("detectors") || patch.contains("yolo_conf") || patch.contains("min_neighbors")) {
+  if (patch.contains("detectors") || patch.contains("yolo_conf") || patch.contains("min_neighbors") ||
+      patch.contains("face_model") || patch.contains("model_preset")) {
     std::lock_guard<std::mutex> lk(cfg_mu_);
+    std::lock_guard<std::mutex> dlk(detector_mu_);
     if (detector_) detector_->configure(cfg_);
   }
   if (patch.contains("camera") && old_camera != cfg_.camera()) init_camera();
@@ -306,19 +750,11 @@ void App::apply_config_patch(const json& patch) {
     dimmer_->seconds = cfg_.dim_seconds();
   }
   if (patch.contains("compute_device") && old_dev != cfg_.compute_device()) {
-    {
-      std::lock_guard<std::mutex> lk(cfg_mu_);
-      apply_gpu_preference(pref_from_device(cfg_.compute_device()));
-      build_detector();
-    }
+    // 强制重启弹窗由前端 s-gpu.onchange 统一弹出，避免前后端重复提示
+    std::lock_guard<std::mutex> lk(cfg_mu_);
+    apply_gpu_preference(pref_from_device(cfg_.compute_device()));
     log_info("推理设备已设为 " + device_label(cfg_.compute_device()) +
-             "（" + (cfg_.compute_device() == "cpu" ? "CPU" : "需重启后切换物理显卡") + "）");
-    if (ui_) {
-      std::wstring msg = L"推理设备已切换为「" + to_wide(device_label(cfg_.compute_device())) + L"」\n\n"
-          L"需要重启程序才能切换到对应的物理显卡。是否立即重启？";
-      int r = MessageBoxW(hwnd_, msg.c_str(), L"重启以切换推理设备", MB_YESNO | MB_ICONQUESTION);
-      if (r == IDYES) restart();
-    }
+             "，等待前端确认后重启以切换推理后端");
   }
   if (patch.contains("process_rules")) {
     size_t n = patch["process_rules"].is_array() ? patch["process_rules"].size() : 0;
@@ -353,13 +789,21 @@ void App::start_learn() {
 void App::learn_thread() {
   // 每次学习分配独立序号，保证即使结果与上次完全相同也会推送给前端
   static std::atomic<int> learn_seq{0};
+  Config snapshot;
+  {
+    std::lock_guard<std::mutex> lk(cfg_mu_);
+    snapshot = cfg_;
+  }
   LearnResult res;
-  if (!detector_) {
-    res.reason = "检测器尚未就绪，请稍后重试";
-  } else {
-    res = learn_from_samples(cfg_, *detector_,
-        [this](int d, int t) { if (ui_) ui_->set_learning_progress(d, t); },
-        [this] { return stop_.load(); });
+  {
+    std::lock_guard<std::mutex> dlk(detector_mu_);
+    if (!detector_) {
+      res.reason = "检测器尚未就绪，请稍后重试";
+    } else {
+      res = learn_from_samples(snapshot, *detector_,
+          [this](int d, int t) { if (ui_) ui_->set_learning_progress(d, t); },
+          [this] { return stop_.load(); });
+    }
   }
   // 结果与前端 renderer.js 的 learn 分支字段一一对应
   {
@@ -418,10 +862,11 @@ void App::clear_samples() {
 // 刷新 samples
 void App::refresh_samples() { post_state(state_snapshot()); }
 
-// 重启当前应用程序
+// 重启当前应用程序：新实例带 --wait-pid 等待旧实例释放互斥量与 WebView2 配置后再启动
 void App::restart() {
   std::wstring exe = to_wide(join_path(app_dir(), "PresenceLock.exe"));
-  ShellExecuteW(nullptr, L"open", exe.c_str(), L"", nullptr, SW_SHOWNORMAL);
+  std::wstring args = L"--wait-pid=" + std::to_wstring(GetCurrentProcessId());
+  ShellExecuteW(nullptr, L"open", exe.c_str(), args.c_str(), nullptr, SW_SHOWNORMAL);
   quit();
 }
 
@@ -624,9 +1069,12 @@ void App::monitor_loop() {
       if (frame.cols != VIDEO_W || frame.rows != VIDEO_H)
         cv::resize(frame, frame, cv::Size(VIDEO_W, VIDEO_H));
       double t0 = monotonic_sec();
-      if (detector_) {
-        auto r = detector_->detect(frame);
-        boxes = r.boxes; counts = r.counts;
+      {
+        std::lock_guard<std::mutex> dlk(detector_mu_);
+        if (detector_) {
+          auto r = detector_->detect(frame);
+          boxes = r.boxes; counts = r.counts;
+        }
       }
       detect_ms = (monotonic_sec() - t0) * 1000;
       if (ir_active_ && ir_capture_) {
@@ -654,7 +1102,10 @@ void App::monitor_loop() {
       }
     }
     JudgeResult jr;
-    if (detector_) jr = detector_->judge(counts, ir_active_);
+    {
+      std::lock_guard<std::mutex> dlk(detector_mu_);
+      if (detector_) jr = detector_->judge(counts, ir_active_);
+    }
     bool person = jr.person;
     std::string gate = jr.gate;
     if (do_detect && person) hit_times.push_back(now);
@@ -871,7 +1322,7 @@ void App::update_thread(bool manual) {
 
 // 校验通过后启动静默安装器并退出主程序
 bool App::apply_update() {
-  std::string setup, tag, models;
+  std::string setup, tag;
   {
     std::lock_guard<std::mutex> lk(update_mu_);
     setup = update_setup_path_;
@@ -881,15 +1332,8 @@ bool App::apply_update() {
     log_warn("没有可安装的更新包");
     return false;
   }
-  {
-    std::lock_guard<std::mutex> lk(cfg_mu_);
-    auto ms = cfg_.installed_models();
-    for (size_t i = 0; i < ms.size(); ++i) {
-      if (i) models += ",";
-      models += ms[i];
-    }
-  }
-  if (!launch_installer(setup, app_dir(), models)) return false;
+  // 自动更新保留用户模型配置；新增模型由新版本 changelog 声明并在「模型管理」提示
+  if (!launch_installer(setup, app_dir())) return false;
   {
     std::lock_guard<std::mutex> lk(update_mu_);
     update_info_ = {{"status", "installing"}, {"tag", tag},

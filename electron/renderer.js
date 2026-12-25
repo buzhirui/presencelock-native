@@ -1,4 +1,4 @@
-// PresenceLock 2.1.21 · Native — 前端脚本：window.pl 桥接、配置与状态同步、检测组合/游戏模式/留样/关于页交互
+// PresenceLock 2.1.22 · Native — 前端脚本：window.pl 桥接、配置与状态同步、检测组合/游戏模式/留样/关于页交互
 // 文件：renderer.js（由 WebView2 加载，通过 window.pl 与 C++ 宿主通信）
 
 const $ = (id) => document.getElementById(id);
@@ -34,6 +34,12 @@ const PRESETS = [
     hint: 'YOLO + SCRFD + 姿态骨架 · 抗背身 / 侧脸，召回最高',
     needs: ['scrfd', 'pose'], face_model: 'scrfd', pose: true },
 ];
+
+// 检测组合 ID 对应的中文名称
+function presetLabel(id) {
+  const p = PRESETS.find((x) => x.id === id);
+  return p ? p.label : (id || '均衡');
+}
 
 // 向 C++ 宿主发送一条 window.pl 命令
 function send(cmd) { window.pl.send(cmd); }
@@ -531,8 +537,126 @@ function renderState(s) {
   banner.textContent = text;
 }
 
-// 分发 C++ 宿主推送的状态、配置与异步调用结果
-function handleMessage(msg) {  // 宿主推送通道：state / config / hello / invoke 结果均在此分发
+// ---------- 首次运行引导 / 更新须知 / 模型管理 ----------
+const MB = (bytes) => ((Number(bytes) || 0) / 1048576).toFixed(1) + ' MB';
+
+// 渲染模型勾选列表：显示名称、用途、大小、推荐/核心/已下载标签
+function renderModelList(container, models, checkedKeys, onChange) {
+  container.innerHTML = '';
+  const checked = new Set(checkedKeys || []);
+  (models || []).forEach((m) => {
+    const row = document.createElement('label');
+    row.className = 'model-row' + (checked.has(m.key) ? ' checked' : '');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.value = m.key;
+    box.checked = checked.has(m.key);
+    const main = document.createElement('div');
+    main.className = 'model-main';
+    const title = document.createElement('div');
+    title.className = 'model-title';
+    title.appendChild(document.createTextNode(m.title || m.key));
+    const badges = [];
+    if (m.is_new) badges.push(['new', '新版新增']);
+    if (m.category === 'core') badges.push(['core', '核心']);
+    if (m.recommended || (m.category === 'core' && m.title && m.title.indexOf('通用') >= 0)) badges.push(['rec', '推荐']);
+    if (m.downloaded) badges.push(['ok', '已下载']);
+    badges.forEach(([cls, text]) => {
+      const b = document.createElement('span');
+      b.className = 'badge ' + cls;
+      b.textContent = text;
+      title.appendChild(b);
+    });
+    const desc = document.createElement('div');
+    desc.className = 'model-desc';
+    desc.textContent = m.desc || '';
+    const meta = document.createElement('div');
+    meta.className = 'model-meta';
+    meta.textContent = `${m.file || ''} · ${MB(m.size)} · 程序适配版本 ${m.version || '1'}`;
+    main.appendChild(title);
+    main.appendChild(desc);
+    main.appendChild(meta);
+    row.appendChild(box);
+    row.appendChild(main);
+    box.onchange = () => {
+      row.classList.toggle('checked', box.checked);
+      if (onChange) onChange();
+    };
+    container.appendChild(row);
+  });
+}
+
+function checkedModelKeys(container) {
+  return Array.from(container.querySelectorAll('input[type="checkbox"]:checked')).map((el) => el.value);
+}
+
+function showSetupStep(step) {
+  $('setup-mask').hidden = false;
+  $('setup-step-onboarding').hidden = step !== 'onboarding';
+  $('setup-step-whatsnew').hidden = step !== 'whatsnew';
+  $('btn-setup-finish').hidden = step !== 'onboarding';
+  $('btn-setup-ack').hidden = step !== 'whatsnew';
+  $('setup-step-label').textContent = step === 'onboarding'
+    ? '首次运行 · 模型推荐'
+    : '新版本须知 · 新功能与变化';
+}
+
+function renderWhatsNew(entries) {
+  const box = $('setup-whatsnew-list');
+  box.innerHTML = '';
+  (entries || []).forEach((e) => {
+    const block = document.createElement('div');
+    block.className = 'wn-block';
+    const ver = document.createElement('div');
+    ver.className = 'wn-ver';
+    ver.textContent = 'PresenceLock ' + (e.version || '') + (e.date ? ' · ' + e.date : '');
+    block.appendChild(ver);
+    const addSec = (title, cls, items) => {
+      if (!items || !items.length) return;
+      const h = document.createElement('div');
+      h.className = 'wn-sec ' + cls;
+      h.textContent = title;
+      const ul = document.createElement('ul');
+      ul.className = 'wn-list';
+      items.forEach((t) => {
+        const li = document.createElement('li');
+        li.textContent = t;
+        ul.appendChild(li);
+      });
+      block.appendChild(h);
+      block.appendChild(ul);
+    };
+    addSec('新功能', '', e.highlights);
+    addSec('功能变化', 'changes', e.changes);
+    box.appendChild(block);
+  });
+}
+
+// 拉取模型清单并渲染「模型管理」页（含新版新增标记与下载状态）
+async function loadModelManager() {
+  try {
+    const res = await window.pl.modelManager();
+    if (!res || !res.ok) return;
+    const newCount = (res.new_models || []).length;
+    $('model-manager-sub').textContent =
+      `已选 ${res.installed.length} 个模型 · 程序适配清单 ${res.catalog_version || '1'}` +
+      (newCount ? ` · ${newCount} 个新版新增模型待选` : '');
+    renderModelList($('model-manager-list'), res.models, res.installed);
+  } catch (e) { /* 宿主尚未就绪 */ }
+}
+
+// 更新首次引导的模型下载进度条与提示文案
+function updateSetupProgress(msg) {
+  const done = Number(msg.done) || 0, total = Number(msg.total) || 0;
+  const pct = total > 0 ? Math.min(100, Math.round(100 * done / total)) : 0;
+  const bar = $('setup-progress'), label = $('setup-progress-label');
+  bar.hidden = false;
+  $('setup-progress-bar').style.width = pct + '%';
+  label.textContent = `正在下载 ${done}/${total}${msg.key ? ' · ' + msg.key : ''}${msg.ok === false ? '（失败，可稍后在模型管理中重试）' : ''}`;
+}
+
+// 分发 C++ 宿主推送的状态、配置、引导消息与异步调用结果
+function handleMessage(msg) {
   switch (msg.type) {
     case 'hello':
       cfg = msg.config || {};
@@ -554,6 +678,57 @@ function handleMessage(msg) {  // 宿主推送通道：state / config / hello / 
         }
         syncControls();
       });
+      break;
+    // 首次运行引导：展示本机扫描结果与推荐模型勾选列表
+    case 'onboarding': {
+      const gpuNames = (msg.gpus || []).map((g) => g.name + (g.discrete ? '（独显）' : '')).join('、') || '未检测到独立显卡';
+      const camNames = (msg.cameras || []).map((c) => `#${c.index} ${c.name}`).join('、') || '未检测到摄像头';
+      $('setup-scan').innerHTML = '';
+      const addLine = (label, value) => {
+        const d = document.createElement('div');
+        const s = document.createElement('strong');
+        s.textContent = label + '：';
+        d.appendChild(s);
+        d.appendChild(document.createTextNode(value));
+        $('setup-scan').appendChild(d);
+      };
+      addLine('本机显卡', gpuNames);
+      addLine('摄像头', camNames);
+      addLine('程序版本', msg.version || '');
+      $('setup-title').textContent = '欢迎使用 PresenceLock';
+      $('setup-sub').textContent = '首次运行 · 已扫描本机信息，请选择检测模型';
+      $('setup-foot-tip').textContent = '至少保留一个核心人体模型；可随时在「模型管理」中重新选择';
+      renderModelList($('setup-model-list'), msg.models || [], msg.recommended || []);
+      $('setup-progress').hidden = true;
+      $('setup-progress-label').textContent = '';
+      $('btn-setup-finish').disabled = false;
+      showSetupStep('onboarding');
+      break;
+    }
+    // 单步更新须知：新功能与功能变化，本版新增模型由 changelog 的 new_models 声明
+    case 'whats_new': {
+      const newList = msg.new_models || [];
+      $('setup-title').textContent = '新版本须知';
+      $('setup-sub').textContent = `从 ${msg.from || '旧版本'} 升级到 ${msg.to || ''} · 新功能与功能变化`;
+      $('setup-foot-tip').textContent = newList.length
+        ? `本版新增模型：${newList.join('、')}；可在「模型管理」中查看介绍并按需下载`
+        : '确认后进入主界面；随时可在「关于」页重看版本说明';
+      renderWhatsNew(msg.entries || []);
+      $('btn-setup-ack').disabled = false;
+      showSetupStep('whatsnew');
+      break;
+    }
+    case 'cameras':
+      renderCameras(msg.cameras || []);
+      break;
+    case 'setup_progress':
+      updateSetupProgress(msg);
+      break;
+    case 'setup_done':
+      $('setup-mask').hidden = true;
+      $('btn-setup-finish').disabled = false;
+      $('btn-setup-ack').disabled = false;
+      if (!$('page-models').hidden) loadModelManager();
       break;
     case 'config':
       cfg = msg.config || cfg;
@@ -795,6 +970,7 @@ function bindEvents() {
       document.querySelectorAll('.page').forEach((p) => {
         p.hidden = p.id !== 'page-' + b.dataset.page;
       });
+      if (b.dataset.page === 'models') loadModelManager();
     };
   });
 
@@ -1046,6 +1222,64 @@ function bindEvents() {
       $('update-status').textContent = '正在安装更新…';
       window.pl.applyUpdate().catch(() => {});
     };
+  }
+
+  // 首次运行引导 / 更新须知 / 全新模型选择
+  $('btn-setup-finish').onclick = () => {
+    const keys = checkedModelKeys($('setup-model-list'));
+    if (!keys.some((k) => k === 'dgpu' || k === 'cpu' || k === 'igpu')) {
+      $('setup-foot-tip').textContent = '请至少勾选一个核心人体模型（独显或集显/CPU）';
+      return;
+    }
+    $('btn-setup-finish').disabled = true;
+    $('setup-progress').hidden = false;
+    $('setup-progress-label').textContent = '正在保存配置并下载所选模型…';
+    send({ cmd: 'finishOnboarding', models: keys });
+  };
+  $('btn-setup-ack').onclick = () => {
+    $('btn-setup-ack').disabled = true;
+    send({ cmd: 'ackWhatsNew' });
+  };
+
+  // 模型管理：随时重新选择、增删模型；动态生效，必要时强制重启
+  $('btn-model-refresh').onclick = () => loadModelManager();
+  $('btn-model-save').onclick = async () => {
+    const keys = checkedModelKeys($('model-manager-list'));
+    if (!keys.some((k) => k === 'dgpu' || k === 'cpu' || k === 'igpu')) {
+      $('model-manager-tip').textContent = '至少保留一个核心人体模型（独显或集显/CPU），请重新勾选后再保存。';
+      return;
+    }
+    const btn = $('btn-model-save');
+    btn.disabled = true;
+    try {
+      const res = await window.pl.saveModels({ models: keys });
+      if (!res || !res.ok) {
+        $('model-manager-tip').textContent = '保存失败：请至少保留一个核心人体模型。';
+        return;
+      }
+      if (res.needs_restart) {
+        $('model-manager-tip').textContent = '核心推理设备已变更，必须重启程序才能生效。';
+        await window.pl.restartDialog({
+          title: '需要重启以应用模型配置',
+          message: (res.restart_reason || '核心推理设备已变更，需要重启程序才能生效。') +
+                   '\n\n点击下方按钮立即重启，重启期间存在检测会短暂暂停。'
+        });
+        await window.pl.restart();
+        return;
+      }
+      const dl = res.to_download || [];
+      $('model-manager-tip').textContent = dl.length
+        ? `已保存并立即生效（检测组合：${presetLabel(res.model_preset)}）；新增模型正在后台下载，完成后自动启用。`
+        : `已保存并立即生效（检测组合：${presetLabel(res.model_preset)}）；取消的模型已停用，检测组合选项已同步更新。`;
+      loadModelManager();
+    } catch (e) {
+      $('model-manager-tip').textContent = '保存模型配置时发生错误，请重试。';
+    } finally {
+      btn.disabled = false;
+    }
+  };
+  if ($('btn-about-changelog')) {
+    $('btn-about-changelog').onclick = () => send({ cmd: 'showWhatsNew' });
   }
 }
 

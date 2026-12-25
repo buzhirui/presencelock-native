@@ -1,4 +1,4 @@
-// PresenceLock 2.1.21 · Native — WebView2 宿主与托盘界面类 Ui 声明、window.pl 桥接接口
+// PresenceLock 2.1.22 · Native — WebView2 宿主与托盘界面类 Ui 声明、window.pl 桥接接口
 // 文件：ui.h（由 build_native.py / MSVC x64 编译）
 
 #pragma once
@@ -35,6 +35,8 @@ class Ui {
   void refresh_camera_list(const MonitorState& s);
   // 刷新留样列表并推送给前端
   void refresh_sample_list(const MonitorState& s);
+  // 向前端推送首次运行引导 / 更新须知 / 模型下载进度消息
+  void push_setup(const json& msg);
 
  private:
   // 主窗口过程：处理托盘、WebView2 帧投递与系统消息
@@ -57,6 +59,8 @@ class Ui {
   void reply(int id, const json& result);
   // 向前端推送当前系统主题
   void push_theme();
+  // 桥接就绪后补发缓存的引导/更新须知消息
+  void flush_setup_queue();
   // 弹出托盘右键菜单
   void show_tray_menu();
   // 显示并激活主窗口
@@ -91,7 +95,9 @@ class Ui {
 
   std::mutex send_mu_;
   bool hello_sent_ = false;
+  std::vector<json> setup_queue_;
   std::string last_config_sig_;
+  std::string last_cameras_sig_;  // 摄像头列表变化时增量推送，避免界面停留在「未枚举到摄像头」
   json last_learn_result_ = json::object();
   std::string last_learn_sig_;
   double last_frame_ts_ = 0.0;

@@ -1,4 +1,4 @@
-// PresenceLock 2.1.21 · Native — 配置实现：config.json 读写与默认值、显卡/摄像头枚举、游戏进程识别与程序清单规则匹配
+// PresenceLock 2.1.22 · Native — 配置实现：config.json 读写与默认值、显卡/摄像头枚举、游戏进程识别与程序清单规则匹配
 // 文件：config.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "config.h"
@@ -17,6 +17,7 @@
 namespace pl {
 
 namespace {
+// 默认配置：首次运行引导完成前的初始值；模型清单以程序适配版本为准
 json default_config() {
   return json{
       {"camera", "3"},
@@ -48,6 +49,11 @@ json default_config() {
       {"compute_device", "auto"},
       {"installed_models", json::array()},
       {"model_paths", json::object()},
+      // 首次运行引导与更新差异追踪（模型版本以程序适配清单为准）
+      {"onboarding_done", false},
+      {"last_seen_version", ""},
+      {"model_catalog_version", ""},
+      {"model_versions", json::object()},
       {"dim_seconds", 3.0},
       {"full_speed", false},
       {"game_mode", "auto"},
@@ -64,6 +70,7 @@ json default_config() {
   };
 }
 
+// 安全读取配置字段：缺失、null 或类型不符时返回默认值
 double num(const json& j, const char* k, double def) {
   if (!j.contains(k) || j[k].is_null()) return def;
   try { return j[k].get<double>(); } catch (...) { return def; }
@@ -81,6 +88,7 @@ std::string text(const json& j, const char* k, const std::string& def = "") {
   try { return j[k].get<std::string>(); } catch (...) { return def; }
 }
 
+// 探测目录是否可写：创建目录并写入临时探针文件后删除
 bool directory_writable(const std::string& dir) {
   std::error_code ec;
   fs::create_directories(fs::u8path(dir), ec);
@@ -94,6 +102,7 @@ bool directory_writable(const std::string& dir) {
   return true;
 }
 
+// 返回路径所在盘符根路径（如 E:\）
 std::string root_of(const std::string& p) {
   std::wstring w = to_wide(p);
   wchar_t buf[MAX_PATH]{};
@@ -103,6 +112,7 @@ std::string root_of(const std::string& p) {
 
 }  // namespace
 
+// 返回主程序所在目录（缓存一次）
 std::string app_dir() {
   static std::string dir = [] {
     wchar_t buf[MAX_PATH]{};
@@ -114,6 +124,7 @@ std::string app_dir() {
   return dir;
 }
 
+// 定位 config.json：优先安装目录内 resources/backend，兼容旧版根目录位置
 std::string config_path() {
   auto p = join_path(app_dir(), "resources\\backend\\config.json");
   if (file_exists(p)) return p;
@@ -125,6 +136,7 @@ std::string config_path() {
   return p;
 }
 
+// 判断路径是否位于移动介质或 U 盘，避免把留样写到会被拔掉的盘上
 bool is_external_or_removable(const std::string& path) {
   auto root = root_of(path);
   if (root.size() < 2 || root[1] != ':') return true;
@@ -159,6 +171,7 @@ bool is_external_or_removable(const std::string& path) {
   return desc.BusType == 7;
 }
 
+// 按固定磁盘候选顺序选择留样目录，优先 E:/D: 下的 presence_lock_samples
 std::string default_sample_dir() {
   char* env = nullptr;
   _dupenv_s(&env, nullptr, "USERPROFILE");
@@ -175,6 +188,7 @@ std::string default_sample_dir() {
   return join_path(home, "presence_lock_samples");
 }
 
+// 校验用户配置的留样目录是否位于固定磁盘且可写
 bool sample_dir_usable(const std::string& p) {
   if (p.empty()) return false;
   if (is_external_or_removable(p)) return false;
@@ -329,6 +343,13 @@ Config Config::load() {
           } else if (c.data.contains(it.key())) {
             c.data[it.key()] = it.value();
           }
+        }
+        // 旧版配置迁移：已有已选模型但无首次引导标记的老用户，视为已完成首次引导，
+        // 仅展示新版本须知，避免重复走首次安装引导
+        if (!raw.contains("onboarding_done") && raw.contains("installed_models") &&
+            raw["installed_models"].is_array() && !raw["installed_models"].empty()) {
+          c.data["onboarding_done"] = true;
+          if (!raw.contains("last_seen_version")) c.data["last_seen_version"] = "2.1.20";
         }
         // 旧版 gpu_pref 迁移
         if (!raw.contains("compute_device") && raw.contains("gpu_pref")) {
@@ -745,6 +766,17 @@ std::vector<std::string> list_physical_gpus() {
   }
   SetupDiDestroyDeviceInfoList(info);
   return out;
+}
+
+// 判断显卡名称是否属于独立显卡（NVIDIA / AMD / 非 Intel、Microsoft 的 PCI 显卡）
+bool is_discrete_gpu(const std::string& name) {
+  std::string low = to_lower(name);
+  return low.find("nvidia") != std::string::npos ||
+         low.find("rtx") != std::string::npos ||
+         low.find("geforce") != std::string::npos ||
+         low.find("radeon") != std::string::npos ||
+         (low.find("intel") == std::string::npos &&
+          low.find("microsoft") == std::string::npos);
 }
 
 static const wchar_t* kRunValue = L"com.presencelock.app";

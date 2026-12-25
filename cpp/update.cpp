@@ -1,4 +1,4 @@
-// PresenceLock 2.1.21 · Native — 自动更新实现：302 读 tag 避限流、Release 资产与 SHA-256 校验、静默安装与重启
+// PresenceLock 2.1.22 · Native — 自动更新实现：302 读 tag 避限流、Release 资产与 SHA-256 校验、静默安装与重启
 // 文件：update.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "update.h"
@@ -148,6 +148,7 @@ std::string tag_from_url(const std::string& u) {
   return {};
 }
 
+// 解析 vX.Y.Z 语义版本为三段整数，忽略预发布后缀
 std::vector<int> parse_version(const std::string& v) {
   std::string s = trim(v);
   if (!s.empty() && (s[0] == 'v' || s[0] == 'V')) s.erase(s.begin());
@@ -192,6 +193,7 @@ struct Sha256 {
   }
 };
 
+// 从 SHA256SUMS.txt 中按文件名提取 64 位十六进制校验和
 std::string sha256_from_checksums(const std::string& text, const std::string& filename) {
   std::stringstream ss(text);
   std::string line;
@@ -208,6 +210,7 @@ std::string sha256_from_checksums(const std::string& text, const std::string& fi
 
 }  // namespace
 
+// 构造 GitHub 更新源（releases/latest 与 API 标签地址）
 UpdateSource github_source(const std::string& repo) {
   UpdateSource s;
   s.name = "GitHub";
@@ -218,6 +221,7 @@ UpdateSource github_source(const std::string& repo) {
   return s;
 }
 
+// 构造码云镜像更新源（/api/v5/repos/.../releases）
 UpdateSource gitee_source(const std::string& repo) {
   UpdateSource s;
   s.name = "码云";
@@ -228,6 +232,7 @@ UpdateSource gitee_source(const std::string& repo) {
   return s;
 }
 
+// 构造用户自定义更新镜像源
 UpdateSource custom_source(const std::string& check_url, const std::string& api_base) {
   UpdateSource s;
   s.name = "自定义镜像";
@@ -237,6 +242,7 @@ UpdateSource custom_source(const std::string& check_url, const std::string& api_
   return s;
 }
 
+// 探测单个更新源的最新合法版本 tag；兼容 302 跳转与代理返回 HTML 的场景
 std::string latest_release_tag(const std::string& proxy, const UpdateSource& src) {
   HttpResult r;
   std::string tag;
@@ -262,6 +268,7 @@ std::string latest_release_tag(const std::string& proxy, const UpdateSource& src
   return tag;
 }
 
+// 比较候选 tag 与当前程序版本，判断是否为可安装的新版本
 bool update_is_newer(const std::string& tag, const std::string& current) {
   auto a = parse_version(tag), b = parse_version(current);
   if (a.empty() || b.empty() || tag.empty()) return false;
@@ -458,7 +465,7 @@ bool http_download_to_file(const std::string& url, const std::string& dest,
     }
     ok = r.ok && (!expect_size || total == expect_size) && !(cancel && cancel());
     if (!ok) {
-      log_warn("下载模型失败：status=" + std::to_string(r.status) +
+      log_warn("下载文件失败：status=" + std::to_string(r.status) +
                "，size=" + std::to_string(total));
     }
   }
@@ -471,12 +478,10 @@ bool http_download_to_file(const std::string& url, const std::string& dest,
   return ok;
 }
 
-bool launch_installer(const std::string& setup_path, const std::string& install_dir,
-                      const std::string& models) {
+// 启动静默安装器：覆盖安装目录并在结束后自动重启主程序
+bool launch_installer(const std::string& setup_path, const std::string& install_dir) {
   std::wstring cmd = L"\"" + to_wide(setup_path) + L"\" --no-gui --install-dir \"" +
-                     to_wide(install_dir) + L"\"";
-  if (!models.empty()) cmd += L" --models " + to_wide(models);
-  cmd += L" --restart-app";
+                     to_wide(install_dir) + L"\" --restart-app";
   STARTUPINFOW si{};
   si.cb = sizeof(si);
   PROCESS_INFORMATION pi{};

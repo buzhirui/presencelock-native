@@ -1,4 +1,4 @@
-// PresenceLock 2.1.21 · Native — 漏检留样实现：按帧保存样本、复核标注读写、样本清理与回放学习
+// PresenceLock 2.1.22 · Native — 漏检留样实现：按帧保存样本、复核标注读写、样本清理与回放学习
 // 文件：samples.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "samples.h"
@@ -8,6 +8,7 @@ namespace pl {
 namespace {
 const char* REVIEWS_FILE = "reviews.json";
 
+// 序列化为单行 JSONL，非法 UTF-8 以替换字符处理避免整行写入失败
 std::string json_line(const json& j) { return j.dump(-1, ' ', false, json::error_handler_t::replace); }
 }  // namespace
 
@@ -83,6 +84,7 @@ std::string SampleCollector::maybe_save(
   return raw_path;
 }
 
+// 读取复核标注 reviews.json（文件名 -> positive/negative/excluded），不存在时返回空对象
 json load_reviews(const std::string& dir) {
   auto p = join_path(dir, REVIEWS_FILE);
   if (!file_exists(p)) return json::object();
@@ -94,6 +96,7 @@ json load_reviews(const std::string& dir) {
   return json::object();
 }
 
+// 原子写入复核标注：先写 .tmp 再替换，避免中断导致 reviews.json 损坏
 bool save_reviews(const std::string& dir, const json& reviews) {
   try {
     auto p = join_path(dir, REVIEWS_FILE);
@@ -106,6 +109,7 @@ bool save_reviews(const std::string& dir, const json& reviews) {
   } catch (...) { return false; }
 }
 
+// 写入单张留样的复核标签；仅接受 positive/negative/excluded
 bool set_review_label(const std::string& dir, const std::string& raw, const std::string& label) {
   if (label != "positive" && label != "negative" && label != "excluded") return false;
   auto rev = load_reviews(dir);
@@ -113,6 +117,7 @@ bool set_review_label(const std::string& dir, const std::string& raw, const std:
   return save_reviews(dir, rev);
 }
 
+// 读取 samples.jsonl 并合并 reviews.json 标注；未复核样本按输入空闲窗口推断正/负
 std::vector<SampleItem> read_samples(const std::string& dir, double input_window) {
   std::vector<SampleItem> out;
   auto jsonl = join_path(dir, "samples.jsonl");
@@ -141,6 +146,7 @@ std::vector<SampleItem> read_samples(const std::string& dir, double input_window
   return out;
 }
 
+// 统计各标签留样数量与最后留样时间，供界面与引导页展示
 json sample_stats(const std::string& dir, double input_window) {
   auto items = read_samples(dir, input_window);
   int pos = 0, neg = 0, exc = 0;
@@ -153,6 +159,7 @@ json sample_stats(const std::string& dir, double input_window) {
           {"excluded", exc}, {"last_time", items.empty() ? "" : items.back().meta.value("time", "")}};
 }
 
+// 清空留样：仅删除 jpg 与元数据文件，保留日志与配置，并重置采集器计数
 int clear_samples(const std::string& dir, SampleCollector* collector) {
   static const std::set<std::string> meta_files = {
       "samples.jsonl", "reviews.json", "samples.jsonl.tmp", "reviews.json.tmp"};

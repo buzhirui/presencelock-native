@@ -1,4 +1,4 @@
-// PresenceLock 2.1.21 · Native — GitHub / 码云双源自动更新接口与版本常量声明
+// PresenceLock 2.1.22 · Native — GitHub / 码云双源自动更新接口与版本常量声明
 // 文件：update.h（由 build_native.py / MSVC x64 编译）
 
 #pragma once
@@ -6,7 +6,7 @@
 
 namespace pl {
 
-constexpr const char* UPDATE_VERSION = "2.1.21";
+constexpr const char* UPDATE_VERSION = "2.1.22";
 constexpr const char* UPDATE_REPO = "buzhirui/presencelock-native";
 constexpr const char* UPDATE_GITEE_REPO = "buzhirui/presencelock-native";
 
@@ -59,7 +59,6 @@ bool http_download_to_file(const std::string& url, const std::string& dest,
                            std::function<bool()> cancel = nullptr, int depth = 0);
 
 // 启动静默安装器；安装器负责结束旧实例、覆盖文件并在完成后重启程序
-bool launch_installer(const std::string& setup_path, const std::string& install_dir,
-                      const std::string& models);
+bool launch_installer(const std::string& setup_path, const std::string& install_dir);
 
 }  // namespace pl

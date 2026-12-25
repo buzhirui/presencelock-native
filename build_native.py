@@ -3,6 +3,12 @@
 # 文件：build_native.py — 原生构建脚本：编译 cpp/ 并生成 dist/PresenceLock.zip 与 PyInstaller 安装包
 """一键构建 PresenceLock 原生 C++ 主程序与免提权安装器。
 
+版本策略：普通编译不改动版本号，仅在 --release 正式打包时统一递增一次版本，
+避免开发迭代频繁升版、导致用户频繁收到更新提示。
+  python build_native.py                            # 保持当前版本号编译
+  python build_native.py --release --note "更新说明" # 打包时升版并编译
+  python build_native.py --release --set 2.1.22      # 打包时按发布标签指定版本号
+
 自动探测本机 MSVC (x64)、Windows 10 SDK 与带 tkinter/PyInstaller 的 Python；
 也可通过环境变量覆盖：
   PRESENCELOCK_MSVC  MSVC 根目录（含 bin/Hostx64/x64/cl.exe）
@@ -10,6 +16,7 @@
   PRESENCELOCK_PY    用于 PyInstaller 打包的 Python 解释器
 """
 
+import argparse
 import glob
 import json
 import os
@@ -41,6 +48,8 @@ DEFAULT_CFG = {
     "use_ir": True, "auto_learn": False, "auto_learn_every": 10,
     "efficiency_mode": True, "gpu_pref": 1, "compute_device": "auto",
     "dim_seconds": 3.0, "full_speed": False, "installed_models": [], "model_paths": {},
+    "onboarding_done": False, "last_seen_version": "", "model_catalog_version": "",
+    "model_versions": {},
     "auto_update": True, "update_check_hours": 12, "update_last_check": 0,
     "update_proxy": "",
 }
@@ -159,6 +168,23 @@ def run(cmd, env=None, cwd=ROOT):
 
 # 解析命令行参数并分发安装/卸载流程
 def main():
+    ap = argparse.ArgumentParser(description="编译 PresenceLock 原生主程序并打包本地安装器")
+    ap.add_argument("--release", action="store_true",
+                    help="正式打包：编译前调用 scripts/bump_version.py 统一递增版本号")
+    ap.add_argument("--set", dest="version", help="配合 --release 指定打包版本号 x.y.z")
+    ap.add_argument("--note", default="", help="配合 --release 写入 README 版本记录")
+    args = ap.parse_args()
+    if args.release:
+        sys.path.insert(0, os.path.join(ROOT, "scripts"))
+        import bump_version
+        bump_args = []
+        if args.version:
+            bump_args += ["--set", args.version]
+        if args.note:
+            bump_args += ["--note", args.note]
+        rc = bump_version.main(bump_args)
+        if rc != 0:
+            raise SystemExit("打包前升版失败")
     msvc = find_msvc()
     sdk = find_sdk()
     ver = sdk_version(sdk)
@@ -224,6 +250,7 @@ def main():
         ("PresenceLock/resources/ui/index.html", os.path.join(ROOT, "electron", "index.html")),
         ("PresenceLock/resources/ui/style.css", os.path.join(ROOT, "electron", "style.css")),
         ("PresenceLock/resources/ui/renderer.js", os.path.join(ROOT, "electron", "renderer.js")),
+        ("PresenceLock/resources/ui/changelog.json", os.path.join(ROOT, "electron", "changelog.json")),
     ]
     assets = os.path.join(deps, "assets")
     for fn in sorted(os.listdir(assets)):

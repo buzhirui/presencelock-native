@@ -1,4 +1,4 @@
-/* PresenceLock 2.1.5 · Native — 主界面样式表：深色卡片布局、侧栏、滑块、胶囊开关与响应式细节 */
+/* PresenceLock 2.1.22 · Native — 主界面样式表：深浅色卡片布局、侧栏、滑块、胶囊开关与全屏自适应 */
 /* 文件：style.css */
 
 :root {
@@ -164,7 +164,7 @@ body {
 }
 .banner.info { background: var(--blue-soft); color: var(--blue); border-color: var(--blue-border); }
 .banner.error { background: var(--red-soft); color: var(--red); border-color: var(--red-border); }
-.page { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 12px 16px 14px; width: 100%; max-width: 880px; margin: 0 auto; }
+.page { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 12px 16px 14px; width: 100%; }
 .page[hidden] { display: none; }
 .page-head { font-size: 13px; font-weight: 700; margin: 2px 0 6px; }
 
@@ -198,23 +198,28 @@ body {
 }
 .switch.on .knob { transform: translateX(18px); }
 
-/* 固定区：监视框 + 右侧常用设置；下部滚动区 */
-.fixed-top { flex: 0 0 auto; display: flex; gap: 10px; align-items: stretch; }
-.monitor-card { flex: 0 0 auto; }
-.quick-card { flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; }
+/* 固定区：监视框 + 右侧常用设置；下部滚动区（随窗口宽度自适应） */
+.fixed-top {
+  flex: 0 0 auto; display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(320px, 1fr);
+  gap: 10px; align-items: stretch;
+}
+.monitor-card { min-width: 0; }
+.quick-card { min-width: 0; display: flex; flex-direction: column; }
 .quick-card .setting-item { padding: 3px 0; }
 .quick-card .divider.thin { margin: 7px 0; }
 .quick-card .checks { gap: 8px 12px; }
+.quick-card .setting-row, .quick-card .slider,
+.quick-card .select, .quick-card .hint { max-width: none; }
 .scroll-area {
   flex: 1; overflow-y: auto; padding-right: 4px; margin-top: 10px;
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
   gap: 10px; align-content: start;
 }
-.scroll-area > .card:last-child { grid-column: 1 / -1; }
 .scroll-area::-webkit-scrollbar { width: 7px; }
 .scroll-area::-webkit-scrollbar-thumb { background: var(--scrollbar); border-radius: 4px; }
-.mon-wrap { display: flex; justify-content: center; }
-.mon { background: var(--subtle); }
+.mon-wrap { display: flex; justify-content: center; align-items: flex-start; }
+.mon { background: var(--subtle); width: 100%; max-width: 760px; }
 .status-row { display: flex; align-items: baseline; gap: 8px; padding-bottom: 6px; }
 .mode { font-size: 11px; color: var(--muted); }
 .status-main { font-size: 16px; font-weight: 700; color: var(--text); }
@@ -226,8 +231,8 @@ body {
 .bar { height: 5px; background: var(--bar-bg); border-radius: 3px; overflow: hidden; margin-bottom: 8px; }
 .bar-fill { height: 100%; width: 0; background: var(--blue); transition: width .2s linear; }
 .bar-fill.danger { background: var(--red); }
-.frame { width: 400px; height: 300px; background: var(--frame-bg); position: relative; }
-.frame img { width: 400px; height: 300px; display: block; object-fit: fill; }
+.frame { width: 100%; aspect-ratio: 4 / 3; background: var(--frame-bg); position: relative; }
+.frame img { width: 100%; height: 100%; display: block; object-fit: cover; }
 .frame-placeholder {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   color: var(--placeholder); font-size: 12px;
@@ -242,13 +247,13 @@ body {
 .metric-name { font-size: 10px; color: var(--muted); }
 .metric-val { font-size: 11px; color: var(--text); }
 /* 设置项 */
-.setting-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; max-width: 340px; }
+.setting-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
 .setting-row label { font-size: 12px; }
-.value { color: var(--blue); font-weight: 600; }
-.hint { font-size: 11px; color: var(--muted); margin-top: 4px; max-width: 340px; }
+.value { color: var(--blue); font-weight: 600; white-space: nowrap; }
+.hint { font-size: 11px; color: var(--muted); margin-top: 4px; }
 .slider {
   -webkit-appearance: none; appearance: none;
-  display: block; width: 100%; max-width: 340px; height: 4px; margin: 6px auto 2px; border-radius: 2px;
+  display: block; width: 100%; height: 4px; margin: 6px auto 2px; border-radius: 2px;
   background: linear-gradient(to right, var(--blue) 0%, var(--blue) var(--pct, 0%), var(--border-strong) var(--pct, 0%), var(--border-strong) 100%);
   outline: none; cursor: pointer;
 }
@@ -261,7 +266,7 @@ body {
 .setting-item.is-disabled .setting-row label,
 .setting-item.is-disabled .setting-row .value { color: var(--muted); }
 .select {
-  width: 100%; max-width: 340px; padding: 5px 8px; font: inherit; border: 1px solid var(--border);
+  width: 100%; padding: 5px 8px; font: inherit; border: 1px solid var(--border);
   border-radius: 6px; background: var(--card); color: var(--text); outline: none;
 }
 .select option { background: var(--card); color: var(--text); }
@@ -301,13 +306,13 @@ body {
 .review-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
 .review-count { color: var(--muted); font-weight: 400; font-size: 11px; }
 .review-body { display: flex; gap: 10px; margin-top: 8px; align-items: flex-start; }
-.review-preview { flex: 0 0 340px; display: flex; flex-direction: column; gap: 6px; }
+.review-preview { flex: 0 0 clamp(280px, 38%, 520px); display: flex; flex-direction: column; gap: 6px; }
 #review-thumb {
-  width: 340px; height: 255px; display: block; object-fit: contain;
+  width: 100%; aspect-ratio: 4 / 3; display: block; object-fit: contain;
   background: var(--frame-bg); border: 1px solid var(--border); border-radius: 6px;
 }
 .review-empty {
-  width: 340px; height: 255px; display: flex; align-items: center; justify-content: center;
+  width: 100%; aspect-ratio: 4 / 3; display: flex; align-items: center; justify-content: center;
   text-align: center; padding: 12px; font-size: 11px; color: var(--muted);
   background: var(--frame-bg); border: 1px dashed var(--border-strong); border-radius: 6px;
 }
@@ -348,7 +353,7 @@ body {
 .rule-table-head input[type="checkbox"], .rule-row input[type="checkbox"] {
   accent-color: var(--blue); width: 14px; height: 14px; margin: 0; cursor: pointer;
 }
-.rule-list { max-height: 210px; overflow-y: auto; }
+.rule-list { max-height: min(46vh, 460px); overflow-y: auto; }
 .rule-empty { grid-column: 1 / -1; padding: 16px 10px; text-align: center; color: var(--muted); font-size: 11px; }
 .rule-row { border-bottom: 1px solid var(--kv-border); background: var(--card); }
 .rule-row:last-child { border-bottom: none; }
@@ -417,11 +422,74 @@ body {
 .modal-foot .hint { margin: 0; color: var(--danger-text); }
 
 /* 关于页 */
-.about-card { max-width: 640px; }
-.kv { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px dashed var(--kv-border); font-size: 11px; }
-.kv span:first-child { color: var(--muted); }
+.about-card { max-width: 100%; }
+.kv {
+  display: grid; grid-template-columns: minmax(100px, 150px) minmax(0, 1fr);
+  align-items: center; gap: 12px; padding: 7px 0;
+  border-bottom: 1px dashed var(--kv-border); font-size: 11px;
+}
+.kv > :first-child { color: var(--muted); }
+.kv > :last-child { justify-self: start; }
+.kv .select { width: min(100%, 340px); }
 .link-btn {
   border: 0; background: none; padding: 0; font: inherit; font-size: 11px;
   color: var(--blue); cursor: pointer; text-decoration: underline;
 }
 .link-btn:hover { color: var(--blue-hover); }
+
+/* 模型管理 / 首次运行引导 / 更新须知 */
+.model-list { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.model-row {
+  display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--subtle);
+}
+.model-row.checked { border-color: var(--blue-border); background: var(--blue-soft); }
+.model-row input[type="checkbox"] { accent-color: var(--blue); width: 15px; height: 15px; margin-top: 2px; cursor: pointer; }
+.model-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.model-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; font-weight: 600; }
+.model-desc { font-size: 11px; color: var(--muted); line-height: 1.5; }
+.model-meta { font-size: 10px; color: var(--muted); display: flex; gap: 10px; flex-wrap: wrap; }
+.badge {
+  font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 4px;
+  border: 1px solid var(--border); color: var(--muted); background: var(--card);
+}
+.badge.rec { border-color: var(--blue-border); color: var(--blue); background: var(--card); }
+.badge.ok { border-color: var(--green); color: var(--green); }
+.badge.core { border-color: var(--amber-border); color: var(--amber); }
+.badge.new { border-color: var(--blue); color: var(--blue); background: var(--blue-soft, var(--card)); }
+.setup-modal { width: 660px; max-width: 94vw; }
+.setup-scan {
+  padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--subtle); font-size: 11px; line-height: 1.8; color: var(--muted);
+}
+.setup-scan strong { color: var(--text); }
+.setup-progress {
+  margin-top: 12px; height: 7px; border-radius: 4px; overflow: hidden;
+  background: var(--subtle); border: 1px solid var(--border);
+}
+.setup-whatsnew { display: flex; flex-direction: column; gap: 12px; max-height: 54vh; overflow-y: auto; }
+.wn-block { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; background: var(--subtle); }
+.wn-ver { font-size: 12px; font-weight: 700; margin-bottom: 6px; display: flex; align-items: center; gap: 8px; }
+.wn-sec { font-size: 11px; font-weight: 600; color: var(--blue); margin: 6px 0 3px; }
+.wn-sec.changes { color: var(--muted); }
+.wn-list { margin: 0; padding-left: 18px; font-size: 11px; line-height: 1.7; color: var(--text); }
+@media (min-width: 1440px) {
+  .setup-modal { width: 760px; }
+}
+
+/* 大屏/全屏适度放大排版密度，避免内容显得过小、留白过多 */
+@media (min-width: 1440px) {
+  body { font-size: 13px; }
+  .sidebar { width: 196px; flex: 0 0 196px; }
+  .page { padding: 14px 20px 16px; }
+  .card { padding: 14px 18px; }
+  .nav-item, .setting-row label, .check { font-size: 13px; }
+  .card-title { font-size: 15px; }
+  .mon { max-width: 820px; }
+  .frame { max-height: 56vh; }
+  .quick-card { justify-content: space-between; }
+  .scroll-area { grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; }
+}
+@media (max-width: 900px) {
+  .fixed-top { grid-template-columns: minmax(0, 1fr); }
+}
