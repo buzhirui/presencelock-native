@@ -7,7 +7,7 @@
 避免开发迭代频繁升版、导致用户频繁收到更新提示。
   python build_native.py                            # 保持当前版本号编译
   python build_native.py --release --note "更新说明" # 打包时升版并编译
-  python build_native.py --release --set 2.1.24      # 打包时按发布标签指定版本号
+  python build_native.py --release --set 2.1.25      # 打包时按发布标签指定版本号
 
 自动探测本机 MSVC (x64)、Windows 10 SDK 与带 tkinter/PyInstaller 的 Python；
 也可通过环境变量覆盖：

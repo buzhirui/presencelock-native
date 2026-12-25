@@ -1,4 +1,4 @@
-// PresenceLock 2.1.24 · Native — 自动更新实现：302 读 tag 避限流、Release 资产与 SHA-256 校验、静默安装与重启
+// PresenceLock 2.1.25 · Native — 自动更新实现：302 读 tag 避限流、Release 资产与 SHA-256 校验、静默安装与重启
 // 文件：update.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "update.h"
@@ -103,17 +103,41 @@ HttpResult http_get(const std::string& url, const std::string& proxy, int timeou
       r.location = to_utf8(std::wstring(loc.c_str()));
     }
   }
+  // 读取 Content-Length，用于识别连接中途断开导致的「半截 200 响应」
+  ULONGLONG content_length = 0;
+  DWORD cl_sz = sizeof(content_length);
+  bool has_content_length =
+      WinHttpQueryHeaders(req, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
+                          WINHTTP_HEADER_NAME_BY_INDEX, &content_length, &cl_sz,
+                          WINHTTP_NO_HEADER_INDEX) != FALSE;
   char buf[16384];
   DWORD got = 0;
-  while (WinHttpReadData(req, buf, sizeof(buf), &got) && got > 0) {
+  ULONGLONG total = 0;
+  bool transport_error = false;
+  bool aborted = false;
+  for (;;) {
+    if (!WinHttpReadData(req, buf, sizeof(buf), &got)) {
+      // WinHttpReadData 正常读完返回 TRUE + got=0；返回 FALSE 且带错误码说明传输中断
+      DWORD err = GetLastError();
+      if (err != ERROR_SUCCESS) transport_error = true;
+      break;
+    }
+    if (got == 0) break;
+    total += got;
     if (on_chunk) {
-      if (!on_chunk(buf, got)) break;
+      if (!on_chunk(buf, got)) { aborted = true; break; }
     } else {
       r.body.append(buf, got);
       if (r.body.size() > 8 * 1024 * 1024) break;
     }
   }
-  r.ok = (r.status >= 200 && r.status < 300);
+  // 传输中断或实际字节数少于 Content-Length 时视为临时网络失败，交由上层重试
+  if (transport_error || aborted || (has_content_length && total < content_length)) {
+    r.status = 0;
+    r.ok = false;
+  } else {
+    r.ok = (r.status >= 200 && r.status < 300);
+  }
   WinHttpCloseHandle(req);
   WinHttpCloseHandle(conn);
   WinHttpCloseHandle(sess);
@@ -206,6 +230,19 @@ std::string sha256_from_checksums(const std::string& text, const std::string& fi
     if (h.size() == 64) return h;
   }
   return {};
+}
+
+// 取校验和文本：GitHub/码云的 SHA256SUMS.txt 下载链接都会 302 到 CDN，必须跟随重定向
+std::string fetch_checksums_text(const std::string& url, const std::string& proxy,
+                                 int depth = 0) {
+  if (url.empty() || depth > 5) return {};
+  HttpResult r = http_get(url, proxy, 15000, nullptr);
+  if (r.status == 301 || r.status == 302 || r.status == 303 ||
+      r.status == 307 || r.status == 308) {
+    if (r.location.empty()) return {};
+    return fetch_checksums_text(r.location, proxy, depth + 1);
+  }
+  return r.ok ? r.body : std::string();
 }
 
 }  // namespace
@@ -311,9 +348,9 @@ void parse_gitee_release(const json& rel, const std::string& tag,
                     "/releases/download/" + tag + "/PresenceLock_Setup.exe";
   }
   if (out.sha256.empty() && !sums_url.empty()) {
-    // 校验和文件用于在安装前验真，防止下载被篡改
-    auto s = http_get(sums_url, proxy, 12000, nullptr);
-    if (s.ok) out.sha256 = sha256_from_checksums(s.body, "PresenceLock_Setup.exe");
+    // 校验和文件用于在安装前验真，防止下载被篡改；需跟随 302 到附件下载地址
+    std::string text = fetch_checksums_text(sums_url, proxy);
+    if (!text.empty()) out.sha256 = sha256_from_checksums(text, "PresenceLock_Setup.exe");
   }
 }
 
@@ -377,8 +414,8 @@ bool fetch_release_info(const std::string& tag, UpdateRelease& out,
     return false;
   }
   if (out.sha256.empty() && !sums_url.empty()) {
-    auto s = http_get(sums_url, proxy, 12000, nullptr);
-    if (s.ok) out.sha256 = sha256_from_checksums(s.body, "PresenceLock_Setup.exe");
+    std::string text = fetch_checksums_text(sums_url, proxy);
+    if (!text.empty()) out.sha256 = sha256_from_checksums(text, "PresenceLock_Setup.exe");
   }
   if (out.sha256.size() != 64) {
     log_warn("Release " + tag + " 缺少有效 SHA-256 校验值，拒绝更新");
@@ -394,15 +431,15 @@ bool download_and_verify(const std::string& url, const std::string& dest,
   if (depth > 5) { log_warn("更新包重定向次数过多"); return false; }
   std::error_code ec;
   fs::create_directories(fs::u8path(dirname_of(dest)), ec);
-  // 代理偶发 502/连接中断，传输层失败时最多重试 3 次
-  for (int attempt = 0; attempt < 3; ++attempt) {
+  // 代理偶发 502/连接中断，传输层失败时最多重试 2 次；超时不宜过长，便于尽快切到备用镜像
+  for (int attempt = 0; attempt < 2; ++attempt) {
     Sha256 sha;
     if (!sha.ok) { log_warn("SHA-256 初始化失败"); return false; }
     HttpResult r;
     {
       std::ofstream f(fs::u8path(dest), std::ios::binary | std::ios::trunc);
       if (!f) { log_warn("无法写入更新包：" + dest); return false; }
-      r = http_get(url, proxy, 120000, [&](const char* data, size_t len) {
+      r = http_get(url, proxy, 45000, [&](const char* data, size_t len) {
         sha.update(data, len);
         f.write(data, (std::streamsize)len);
         return (bool)f;
@@ -420,7 +457,7 @@ bool download_and_verify(const std::string& url, const std::string& dest,
     if (!r.ok) {
       fs::remove(fs::u8path(dest), ec);
       bool transient = (r.status == 0 || r.status >= 500);
-      if (!transient || attempt == 2) {
+      if (!transient || attempt == 1) {
         log_warn("下载安装包失败：status=" + std::to_string(r.status));
         return false;
       }

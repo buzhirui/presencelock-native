@@ -7,6 +7,7 @@
 """
 
 import argparse
+import hashlib
 import json
 import os
 import urllib.error
@@ -91,25 +92,40 @@ def ensure_release(repo, tag, token, branch):
 
 
 def existing_attachments(repo, release_id, token):
-    """返回该 Release 已有附件名集合。"""
+    """返回该 Release 已有附件名 -> id 映射。"""
     items = api("GET", "/repos/{}/releases/{}/attach_files?per_page=100".format(
         repo, release_id), token)
     if isinstance(items, dict):
         items = items.get("attach_files") or []
-    return {str(x.get("name")) for x in items if isinstance(x, dict)}
+    return {str(x["name"]): x.get("id") for x in items
+            if isinstance(x, dict) and x.get("name")}
+
+
+def regenerate_checksums(setup_path, sums_path):
+    """按本次待上传的安装包重新生成 SHA256SUMS.txt，避免旧校验和错配导致用户更新校验失败。"""
+    digest = hashlib.sha256(setup_path.read_bytes()).hexdigest()
+    sums_path.write_text("{}  {}\n".format(digest, setup_path.name), encoding="ascii")
+    print("~ 已按安装包重新生成校验和：", digest)
 
 
 def main():
     ap = argparse.ArgumentParser(description="同步 Release 附件到码云镜像")
-    ap.add_argument("--tag", required=True, help="Release 标签，例如 v2.1.24")
+    ap.add_argument("--tag", required=True, help="Release 标签，例如 v2.1.25")
     ap.add_argument("--repo", default=DEFAULT_REPO, help="码云仓库 owner/repo")
     ap.add_argument("--branch", default="main", help="Release 基于的分支")
     ap.add_argument("--files", nargs="+", default=["dist/PresenceLock_Setup.exe", "dist/SHA256SUMS.txt"])
+    ap.add_argument("--replace", action="store_true", help="删除同名旧附件后重新上传（用于修复错配资产）")
     args = ap.parse_args()
 
     token = os.environ.get("GITEE_TOKEN", "").strip()
     if not token:
         raise SystemExit("未设置 GITEE_TOKEN，跳过码云同步")
+
+    # 始终以本次安装包为准刷新校验和，避免重编译后沿用旧 SHA256SUMS.txt
+    setup = Path("dist/PresenceLock_Setup.exe")
+    sums = Path("dist/SHA256SUMS.txt")
+    if setup.is_file() and sums.is_file() and setup.name in [Path(f).name for f in args.files]:
+        regenerate_checksums(setup, sums)
 
     release_id = ensure_release(args.repo, args.tag, token, args.branch)
     have = existing_attachments(args.repo, release_id, token)
@@ -118,8 +134,12 @@ def main():
         if not path.is_file():
             raise SystemExit("缺少待上传文件：" + name)
         if path.name in have:
-            print("= 已存在，跳过：", path.name)
-            continue
+            if not args.replace:
+                print("= 已存在，跳过：", path.name)
+                continue
+            api("DELETE", "/repos/{}/releases/{}/attach_files/{}".format(
+                args.repo, release_id, have[path.name]), token)
+            print("- 已删除旧附件：", path.name)
         upload_attachment(args.repo, release_id, token, path)
         print("+ 上传完成：", path.name, path.stat().st_size, "bytes")
     print("码云 Release 同步完成：{}/releases/tag/{}".format(args.repo, args.tag))
