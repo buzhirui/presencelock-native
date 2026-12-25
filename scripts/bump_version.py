@@ -17,6 +17,11 @@ import pathlib
 import re
 import sys
 
+# Windows runners / PowerShell 管道可能使用 cp1252 等非 UTF-8 编码，避免中文日志触发 UnicodeEncodeError
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SKIP_DIRS = {".git", "dist", "_deps", "__pycache__", "winget", "_ui_preview", "build"}
 TEXT_SUFFIXES = {".cpp", ".h", ".py", ".spec", ".html", ".css", ".js", ".md", ".yml"}

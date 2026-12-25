@@ -25,6 +25,11 @@ import subprocess
 import sys
 import zipfile
 
+# Windows CI 管道可能默认 cp1252，统一 UTF-8 输出，避免中文提示触发 UnicodeEncodeError
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
 ROOT = os.path.dirname(os.path.abspath(__file__))
 
 SRCS = ["config", "yolo", "face", "pose", "detector", "ir", "samples", "dimmer", "update", "models", "app", "ui", "main"]

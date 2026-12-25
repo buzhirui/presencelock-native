@@ -35,6 +35,8 @@ jobs:
       # 版本只在打包时升级：push main 仅编译验证不升版，打 v* 标签时按标签统一升版打包
       - name: Build native app and setup
         shell: pwsh
+        env:
+          PYTHONUTF8: '1'
         run: |
           if ($env:GITHUB_REF -like 'refs/tags/v*') {
             $ver = $env:GITHUB_REF_NAME.TrimStart('v')
