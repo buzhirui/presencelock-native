@@ -1,4 +1,4 @@
-// PresenceLock 2.1.15 · Native — 自动更新实现：302 读 tag 避限流、Release 资产与 SHA-256 校验、静默安装与重启
+// PresenceLock 2.1.16 · Native — 自动更新实现：302 读 tag 避限流、Release 资产与 SHA-256 校验、静默安装与重启
 // 文件：update.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "update.h"
@@ -203,9 +203,15 @@ std::string sha256_from_checksums(const std::string& text, const std::string& fi
 }  // namespace
 
 std::string latest_release_tag(const std::string& proxy) {
-  auto r = http_get(kCheckUrl, proxy, 12000, nullptr);
-  std::string tag = tag_from_url(r.location);
-  if (tag.empty()) tag = tag_from_url(r.body);  // 部分代理会把 302 转成 HTML 跳转，退回响应体解析 tag
+  HttpResult r;
+  std::string tag;
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    r = http_get(kCheckUrl, proxy, 12000, nullptr);
+    tag = tag_from_url(r.location);
+    if (tag.empty()) tag = tag_from_url(r.body);  // 部分代理会把 302 转成 HTML 跳转，退回响应体解析 tag
+    if (!tag.empty() || (r.status != 0 && r.status < 500)) break;
+    log_warn("检查更新遇到临时网络错误，重试中：status=" + std::to_string(r.status));
+  }
   log_info("检查 GitHub 更新：status=" + std::to_string(r.status) +
            " tag=" + (tag.empty() ? "(无)" : tag));
   return tag;
@@ -257,34 +263,55 @@ bool fetch_release_info(const std::string& tag, UpdateRelease& out,
   return true;
 }
 
+// 流式下载并校验 SHA-256；GitHub Release 下载链接会 302 到 CDN，需跟随重定向
 bool download_and_verify(const std::string& url, const std::string& dest,
-                         const std::string& expected_sha256, const std::string& proxy) {
+                         const std::string& expected_sha256, const std::string& proxy,
+                         int depth) {
+  if (depth > 5) { log_warn("更新包重定向次数过多"); return false; }
   std::error_code ec;
   fs::create_directories(fs::u8path(dirname_of(dest)), ec);
-  Sha256 sha;
-  if (!sha.ok) { log_warn("SHA-256 初始化失败"); return false; }
-  {
-    std::ofstream f(fs::u8path(dest), std::ios::binary | std::ios::trunc);
-    if (!f) { log_warn("无法写入更新包：" + dest); return false; }
-    auto r = http_get(url, proxy, 120000, [&](const char* data, size_t len) {
-      sha.update(data, len);
-      f.write(data, (std::streamsize)len);
-      return (bool)f;
-    });
-    if (!r.ok || !f) {
+  // 代理偶发 502/连接中断，传输层失败时最多重试 3 次
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    Sha256 sha;
+    if (!sha.ok) { log_warn("SHA-256 初始化失败"); return false; }
+    HttpResult r;
+    {
+      std::ofstream f(fs::u8path(dest), std::ios::binary | std::ios::trunc);
+      if (!f) { log_warn("无法写入更新包：" + dest); return false; }
+      r = http_get(url, proxy, 120000, [&](const char* data, size_t len) {
+        sha.update(data, len);
+        f.write(data, (std::streamsize)len);
+        return (bool)f;
+      });
       f.close();
+    }
+    // WinHTTP 不自动跟随重定向，按 Location 重新请求并重新计算哈希
+    if (r.status == 301 || r.status == 302 || r.status == 303 ||
+        r.status == 307 || r.status == 308) {
       fs::remove(fs::u8path(dest), ec);
-      log_warn("下载安装包失败：status=" + std::to_string(r.status));
+      if (r.location.empty()) { log_warn("更新包重定向缺少 Location"); return false; }
+      log_info("更新包重定向到 CDN，继续下载");
+      return download_and_verify(r.location, dest, expected_sha256, proxy, depth + 1);
+    }
+    if (!r.ok) {
+      fs::remove(fs::u8path(dest), ec);
+      bool transient = (r.status == 0 || r.status >= 500);
+      if (!transient || attempt == 2) {
+        log_warn("下载安装包失败：status=" + std::to_string(r.status));
+        return false;
+      }
+      log_warn("下载安装包遇到临时网络错误，重试中：status=" + std::to_string(r.status));
+      continue;
+    }
+    std::string got = sha.hex();
+    if (to_lower(trim(expected_sha256)) != got) {
+      fs::remove(fs::u8path(dest), ec);
+      log_warn("安装包 SHA-256 校验失败，已删除临时文件");
       return false;
     }
+    return true;
   }
-  std::string got = sha.hex();
-  if (to_lower(trim(expected_sha256)) != got) {
-    fs::remove(fs::u8path(dest), ec);
-    log_warn("安装包 SHA-256 校验失败，已删除临时文件");
-    return false;
-  }
-  return true;
+  return false;
 }
 
 bool http_download_to_file(const std::string& url, const std::string& dest,
