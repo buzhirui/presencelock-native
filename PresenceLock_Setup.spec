@@ -1,4 +1,4 @@
-# PresenceLock 2.1.25 · Native — PyInstaller 打包配置：将 setup_app.py 与 payload 打包为单文件 PresenceLock_Setup.exe
+# PresenceLock 2.1.26 · Native — PyInstaller 打包配置：将 setup_app.py 与 payload 打包为单文件 PresenceLock_Setup.exe
 # 文件：PresenceLock_Setup.spec
 
 # -*- mode: python ; coding: utf-8 -*-

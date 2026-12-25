@@ -1,4 +1,4 @@
-// PresenceLock 2.1.25 · Native — 红外/Hello 摄像头枚举 IRCapture 与 HelloGroupInfo 声明
+// PresenceLock 2.1.26 · Native — 红外/Hello 摄像头枚举 IRCapture 与 HelloGroupInfo 声明
 // 文件：ir.h（由 build_native.py / MSVC x64 编译）
 
 #pragma once

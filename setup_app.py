@@ -28,7 +28,7 @@ from winreg import (
 )
 
 APP_NAME = "PresenceLock"
-APP_VERSION = "2.1.25"
+APP_VERSION = "2.1.26"
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\PresenceLock"
 DEFAULT_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")),
                            "Programs", "PresenceLock")
@@ -271,6 +271,59 @@ def stop_running_app(install_dir: str) -> None:
         pass
 
 
+# 将安装器复制一份作为卸载程序；同版本跳过，占用时降级而不中断安装
+def _install_uninstaller(install_dir: str) -> None:
+    import hashlib
+
+    def sha256_file(p):
+        h = hashlib.sha256()
+        with open(p, "rb") as f:
+            while True:
+                block = f.read(4 * 1024 * 1024)
+                if not block:
+                    break
+                h.update(block)
+        return h.digest()
+
+    uninstall_exe = os.path.join(install_dir, "PresenceLock_Uninstall.exe")
+    if os.path.isfile(uninstall_exe):
+        try:
+            # 内容一致则无需覆盖，避免旧卸载器被杀毒扫描或旧进程占用时报错
+            if (os.path.getsize(uninstall_exe) == os.path.getsize(sys.executable)
+                    and sha256_file(uninstall_exe) == sha256_file(sys.executable)):
+                return
+        except OSError:
+            # 旧文件正被独占占用，连哈希都读不到；此时不强行覆盖，交由安装流程继续
+            return
+        # 清除只读属性，否则 copy2 打开目标文件会直接报 PermissionError
+        try:
+            os.chmod(uninstall_exe, 0o666)
+        except OSError:
+            pass
+
+    # 杀毒软件可能短暂锁住刚写入的 exe，给予更长重试窗口
+    for attempt in range(30):
+        try:
+            shutil.copy2(sys.executable, uninstall_exe)
+            return
+        except PermissionError:
+            if attempt == 29:
+                break
+            time.sleep(0.5)
+    # 仍被占用：先尝试删除旧文件再复制；不行则标记重启后删除，由安装流程继续完成
+    try:
+        os.remove(uninstall_exe)
+        shutil.copy2(sys.executable, uninstall_exe)
+        return
+    except OSError as exc:
+        last_err = exc
+        try:
+            ctypes.windll.kernel32.MoveFileExW(uninstall_exe, None, 4)
+        except Exception:
+            pass
+        raise last_err
+
+
 # ------------------------------------------------------------------ 安装 / 卸载
 
 # 执行解压、配置初始化、快捷方式与注册表写入
@@ -392,36 +445,12 @@ def do_install(install_dir: str, desktop: bool = True, shortcuts: bool = True,
     if ico and os.path.isfile(ico):
         shutil.copy2(ico, os.path.join(install_dir, "app_icon.ico"))
 
-    # 安装器自身复制一份作为卸载程序；同版本覆盖时内容一致则跳过，避免旧文件被占用导致失败
+    # 安装器自身复制一份作为卸载程序；被占用或只读时不应阻断主程序安装
     if is_frozen():
-        uninstall_exe = os.path.join(install_dir, "PresenceLock_Uninstall.exe")
-        same = False
-        if os.path.isfile(uninstall_exe):
-            try:
-                if os.path.getsize(uninstall_exe) == os.path.getsize(sys.executable):
-                    import hashlib
-                    # 计算本地文件的 SHA-256 校验和
-                    def _sha256_file(p):
-                        h = hashlib.sha256()
-                        with open(p, "rb") as f:
-                            while True:
-                                block = f.read(4 * 1024 * 1024)
-                                if not block:
-                                    break
-                                h.update(block)
-                        return h.digest()
-                    same = _sha256_file(uninstall_exe) == _sha256_file(sys.executable)
-            except OSError:
-                pass
-        if not same:
-            for attempt in range(20):
-                try:
-                    shutil.copy2(sys.executable, uninstall_exe)
-                    break
-                except PermissionError:
-                    if attempt == 19:
-                        raise
-                    time.sleep(0.5)
+        try:
+            _install_uninstaller(install_dir)
+        except OSError as exc:
+            report(f"卸载程序暂被占用，已跳过更新（不影响使用）：{exc}", 92)
 
     report("正在创建快捷方式 ...", 92)
     if shortcuts:

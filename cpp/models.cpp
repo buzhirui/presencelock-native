@@ -1,4 +1,4 @@
-// PresenceLock 2.1.25 · Native — 程序适配模型清单与首次运行按需下载
+// PresenceLock 2.1.26 · Native — 程序适配模型清单与首次运行按需下载
 // 文件：models.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "models.h"
