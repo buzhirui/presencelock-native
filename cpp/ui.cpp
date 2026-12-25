@@ -1,4 +1,4 @@
-// PresenceLock 2.1.12 · Native — WebView2 宿主实现：本地 HTTPS 资源映射、window.pl 双向消息桥接、托盘菜单与窗口消息循环
+// PresenceLock 2.1.13 · Native — WebView2 宿主实现：本地 HTTPS 资源映射、window.pl 双向消息桥接、托盘菜单与窗口消息循环
 // 文件：ui.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "ui.h"
@@ -726,11 +726,11 @@ void Ui::on_invoke(int id, const std::string& method, const json& arg) {
     reply(id, r == IDOK);
   } else if (method == "askKeepSamples") {
     int total = arg.value("total", 0);
-    std::wstring msg = L"样本学习已完成，共 " + std::to_wstring(total) +
+    std::wstring msg = L"已应用推荐参数并写回 config.json，共 " + std::to_wstring(total) +
         L" 组留样。\n\n是否保留这些留样？\n\n"
         L"「是」：保留留样与复核标注，方便后续继续学习；\n"
         L"「否」：清除留样图片、samples.jsonl 与 reviews.json（日志与配置不受影响，不可撤销）。";
-    int r = MessageBoxW(hwnd_, msg.c_str(), L"样本学习完成", MB_YESNO | MB_ICONQUESTION);
+    int r = MessageBoxW(hwnd_, msg.c_str(), L"应用推荐参数", MB_YESNO | MB_ICONQUESTION);
     reply(id, r == IDYES);
   } else if (method == "restartDialog") {
     std::string label = arg.value("label", "新的推理设备");

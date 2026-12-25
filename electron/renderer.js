@@ -1,4 +1,4 @@
-// PresenceLock 2.1.12 · Native — 前端脚本：window.pl 桥接、配置与状态同步、检测组合/游戏模式/留样/关于页交互
+// PresenceLock 2.1.13 · Native — 前端脚本：window.pl 桥接、配置与状态同步、检测组合/游戏模式/留样/关于页交互
 // 文件：renderer.js（由 WebView2 加载，通过 window.pl 与 C++ 宿主通信）
 
 const $ = (id) => document.getElementById(id);
@@ -11,6 +11,7 @@ let autostart = false;
 let autostartBusy = false;
 let rec = null;
 let learnBusy = false;
+let learnSampleTotal = 0;
 let lastLearnSummary = '';
 let sampleTotal = 0;
 let debounceTimer = {};
@@ -591,7 +592,6 @@ function handleMessage(msg) {  // 宿主推送通道：state / config / hello / 
       break;
     }
     case 'learn': {
-      const wasManual = learnBusy;
       learnBusy = false;
       $('btn-learn').disabled = false;
       $('btn-learn').textContent = '开始学习';
@@ -606,21 +606,17 @@ function handleMessage(msg) {  // 宿主推送通道：state / config / hello / 
         return;
       }
       rec = res.recommend || {};
+      learnSampleTotal = res.usable || res.total || 0;
       const cur = res.current || {};
       const num = (v, d = 0) => (typeof v === 'number' && isFinite(v)) ? v : d;
       const pct = (v) => (num(v) * 100).toFixed(0) + '%';
       lastLearnSummary =
         `当前参数：YOLO ${num(cur.yolo_conf).toFixed(2)} / 人脸严格度 ${Math.round(num(cur.min_neighbors))} -> 召回 ${pct(cur.recall)}，误报 ${Math.round(num(cur.false_positive))}\n` +
         `推荐参数：YOLO ${num(rec.yolo_conf).toFixed(2)} / 人脸严格度 ${Math.round(num(rec.min_neighbors))} -> 召回 ${pct(rec.recall)}，误报 ${Math.round(num(rec.false_positive))}\n` +
-        `共 ${res.usable || res.total || 0} 组有效留样；点「应用推荐」热生效并写回 config.json`;
+        `共 ${learnSampleTotal} 组有效留样；点「应用推荐」热生效并写回 config.json`;
       $('learn-box').textContent = lastLearnSummary;
       $('btn-apply').disabled = false;
-      if (wasManual) {
-        (async () => {
-          const keep = await window.pl.askKeepSamples({ total: res.usable || res.total || 0 });
-          if (!keep) send({ cmd: 'clear_samples' });
-        })();
-      }
+      // 是否保留留样的询问推迟到「应用推荐」之后，避免学习完立刻打断用户
       break;
     }
     case 'review': {
@@ -985,10 +981,15 @@ function bindEvents() {
     $('learn-box').textContent = '正在启动样本回放学习…';
     send({ cmd: 'learn' });
   };
-  $('btn-apply').onclick = () => {
+  $('btn-apply').onclick = async () => {
     if (!rec) return;
     patchConfig({ yolo_conf: rec.yolo_conf, min_neighbors: rec.min_neighbors });
     $('learn-box').textContent += '\n已应用推荐参数并写入 config.json。';
+    // 应用推荐之后再询问是否保留留样；自动学习不会主动弹窗
+    if (learnSampleTotal > 0) {
+      const keep = await window.pl.askKeepSamples({ total: learnSampleTotal });
+      if (!keep) send({ cmd: 'clear_samples' });
+    }
   };
   $('btn-review').onclick = () => {
     const open = $('review-panel').hidden;
