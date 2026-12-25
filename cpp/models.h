@@ -1,4 +1,4 @@
-// PresenceLock 2.1.14 · Native — 首次运行按需下载模型接口
+// PresenceLock 2.1.15 · Native — 首次运行按需下载模型接口
 // 文件：models.h（由 build_native.py / MSVC x64 编译）
 
 #pragma once
