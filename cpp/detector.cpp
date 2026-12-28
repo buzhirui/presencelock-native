@@ -36,8 +36,15 @@ bool PersonDetector::configure(const Config& cfg) {
     }
   }
   // 「仅核心」组合关闭全部人脸通道时不加载任何人脸模型/级联，最大化节省 CPU
-  bool face_on = enabled("FACE") || enabled("PROFILE") || enabled("UPPER");
+  // 注意：enabled() 依赖 face_gpu_ready_/cascades_ 的运行态，配置阶段必须直接看 channel_flags_，
+  // 否则首次 configure 时 face_on 恒为 false，人脸 ONNX 模型永远不会被加载。
+  auto face_flag = [&](const std::string& k) {
+    auto it = channel_flags_.find(k);
+    return it == channel_flags_.end() ? true : it->second;
+  };
+  bool face_on = face_flag("FACE") || face_flag("PROFILE") || face_flag("UPPER");
   cascades_.clear();
+  if (!face_on) FaceRuntime::instance().close();
   face_gpu_ready_ = face_on && load_face(cfg);
   if (face_gpu_ready_) {
     log_info("人脸推理后端：" + FaceRuntime::instance().backend() +

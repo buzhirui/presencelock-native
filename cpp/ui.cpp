@@ -2,6 +2,7 @@
 // 文件：ui.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "ui.h"
+#include "gpu.h"
 #include "samples.h"
 #include <algorithm>
 #include <atomic>
@@ -454,8 +455,8 @@ static json cameras_json(const std::vector<CameraInfo>& list) {
 void Ui::send_hello(const MonitorState& s) {
   json cameras = cameras_json(s.cameras);
   json gpus = json::array();
-  for (const auto& g : s.gpus) {
-    gpus.push_back({{"name", g}, {"discrete", is_discrete_gpu(g)}});
+  for (const auto& a : list_gpu_adapters()) {
+    gpus.push_back({{"name", a.name}, {"discrete", a.discrete}});
   }
   last_cameras_sig_ = cameras.dump();
   log_info("WebView2 推送 hello: cameras=" + std::to_string(cameras.size()) +

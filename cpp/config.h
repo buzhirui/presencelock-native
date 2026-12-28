@@ -146,7 +146,6 @@ void lock_workstation();
 // 为本进程开启/退出 Windows 效率模式（非调试模式时启用）；仅作用于本进程，避免影响父进程
 void set_efficiency_mode(bool enable, bool include_parent = false);
 std::string gpu_preference_name(int pref);
-bool apply_gpu_preference(int pref);
 std::vector<std::string> list_physical_gpus();
 // 判断显卡名称是否属于独立显卡（NVIDIA / AMD / 非 Intel/Microsoft 的独显）
 bool is_discrete_gpu(const std::string& name);

@@ -2,6 +2,7 @@
 // 文件：config.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "config.h"
+#include "gpu.h"
 #include "update.h"
 #include <cwctype>
 #include <dshow.h>
@@ -293,6 +294,10 @@ std::string Config::model_path_for(const std::string& dev) const {
   if (data.contains("model_paths") && data["model_paths"].is_object()) {
     auto& mp = data["model_paths"];
     if (mp.contains(dev) && mp[dev].is_string()) rel = mp[dev].get<std::string>();
+    // 集显与 CPU 共用 yolov8n.onnx（igpu 为内部档位，不出现在 installed_models）；
+    // 绝不能回退到 installed[0] 的 yolov8s.onnx，否则集显会误跑独显模型
+    if (rel.empty() && dev == "igpu" && mp.contains("cpu") && mp["cpu"].is_string())
+      rel = mp["cpu"].get<std::string>();
     if (rel.empty()) {
       auto installed = installed_models();
       if (!installed.empty() && mp.contains(installed[0]) && mp[installed[0]].is_string())
@@ -817,41 +822,10 @@ std::string gpu_preference_name(int pref) {
   if (pref == 2) return "独显（高性能）";
   return "系统自动";
 }
-bool apply_gpu_preference(int pref) {
-  HKEY key = nullptr;
-  if (RegCreateKeyExW(HKEY_CURRENT_USER,
-                      L"Software\\Microsoft\\DirectX\\UserGpuPreferences",
-                      0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS)
-    return false;
-  std::wstring val = L"GpuPreference=" + std::to_wstring(pref) + L";";
-  bool ok = RegSetValueExW(key, L"DirectXUserGlobalSettings", 0, REG_SZ,
-                           (const BYTE*)val.c_str(), (DWORD)((val.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
-  RegCloseKey(key);
-  return ok;
-}
+// 物理显卡名称列表：统一取自 gpu.cpp 的 DXGI 枚举，避免 SetupDi 与 DML 绑定看到的显卡不一致
 std::vector<std::string> list_physical_gpus() {
   std::vector<std::string> out;
-  HDEVINFO info = SetupDiGetClassDevsW(&GUID_DEVCLASS_DISPLAY, nullptr, nullptr, DIGCF_PRESENT);
-  if (info == INVALID_HANDLE_VALUE) return out;
-  SP_DEVINFO_DATA data{};
-  data.cbSize = sizeof(data);
-  for (DWORD i = 0; SetupDiEnumDeviceInfo(info, i, &data); ++i) {
-    wchar_t buf[512]{};
-    DWORD got = 0;
-    // 只保留 PCI 物理显卡，排除 OrayIdd / 向日葵等虚拟显示适配器
-    if (!SetupDiGetDeviceRegistryPropertyW(info, &data, SPDRP_HARDWAREID, nullptr,
-                                           (PBYTE)buf, sizeof(buf), &got) ||
-        to_lower(to_utf8(buf)).rfind("pci\\ven_", 0) != 0)
-      continue;
-    if (SetupDiGetDeviceRegistryPropertyW(info, &data, SPDRP_FRIENDLYNAME, nullptr,
-                                          (PBYTE)buf, sizeof(buf), &got) ||
-        SetupDiGetDeviceRegistryPropertyW(info, &data, SPDRP_DEVICEDESC, nullptr,
-                                          (PBYTE)buf, sizeof(buf), &got)) {
-      auto name = to_utf8(buf);
-      if (!name.empty()) out.push_back(name);
-    }
-  }
-  SetupDiDestroyDeviceInfoList(info);
+  for (const auto& a : list_gpu_adapters()) out.push_back(a.name);
   return out;
 }
 

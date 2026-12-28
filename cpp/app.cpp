@@ -4,6 +4,7 @@
 #include "app.h"
 #include "ui.h"
 #include "face.h"
+#include "gpu.h"
 #include "models.h"
 #include "pose.h"
 #include "yolo.h"
@@ -44,10 +45,10 @@ std::string version_core(const std::string& v) {
   size_t e = v.find_first_of(" ·-", p);
   return v.substr(p, e == std::string::npos ? std::string::npos : e - p);
 }
-// 判断本机是否具备独立显卡
+// 判断本机是否具备独立显卡（与 select_gpu 共用同一份 DXGI 枚举与分类规则）
 bool has_discrete_gpu() {
-  for (const auto& g : list_physical_gpus()) {
-    if (pl::is_discrete_gpu(g)) return true;
+  for (const auto& a : list_gpu_adapters()) {
+    if (a.discrete) return true;
   }
   return false;
 }
@@ -284,15 +285,13 @@ void App::start_detection() {
   log_info("阶段：检查检测模型");
   ensure_models(snapshot, snapshot.update_proxy(), [this] { return stop_.load(); });
   if (stop_.load()) return;
-  log_info("阶段：加载检测器");
+  // 先做统一 GPU 决策再建检测器；不写 Windows GPU 偏好注册表，绑定由 bind_dml() 显式完成
+  GpuSelection gpu_sel = select_gpu(snapshot.compute_device());
+  log_info("阶段：加载检测器（" + gpu_sel.label + "）");
   build_detector();
   log_info("阶段：初始化摄像头");
   init_camera();
   log_info("阶段：摄像头完成");
-  {
-    int pref = pref_from_device(cfg_.compute_device());
-    if (pref) apply_gpu_preference(pref);
-  }
   std::string backend, device;
   {
     std::lock_guard<std::mutex> dlk(detector_mu_);
@@ -349,8 +348,8 @@ void App::normalize_hardware_config() {
 void App::start_onboarding() {
   json gpus = json::array();
   bool has_dgpu = has_discrete_gpu();
-  for (const auto& g : list_physical_gpus()) {
-    gpus.push_back({ {"name", g}, {"discrete", pl::is_discrete_gpu(g)} });
+  for (const auto& a : list_gpu_adapters()) {
+    gpus.push_back({ {"name", a.name}, {"discrete", a.discrete} });
   }
   json cameras = json::array();
   devices_ = list_camera_devices();  // 引导阶段即回填设备列表，避免完成后短暂显示「未枚举到摄像头」
@@ -714,7 +713,6 @@ MonitorState App::state_snapshot() const {
     }
     s.cameras.push_back(ci);
   }
-  s.gpus = list_physical_gpus();
   {
     std::lock_guard<std::mutex> dlk(detector_mu_);
     s.backend = detector_ ? detector_->backend() : "";
@@ -820,9 +818,8 @@ void App::apply_config_patch(const json& patch) {
   if (patch.contains("compute_device") && old_dev != cfg_.compute_device()) {
     // 强制重启弹窗由前端 s-gpu.onchange 统一弹出，避免前后端重复提示
     std::lock_guard<std::mutex> lk(cfg_mu_);
-    apply_gpu_preference(pref_from_device(cfg_.compute_device()));
     log_info("推理设备已设为 " + device_label(cfg_.compute_device()) +
-             "，等待前端确认后重启以切换推理后端");
+             "，等待前端确认后重启以切换推理后端（显式绑定，不依赖系统 GPU 偏好）");
   }
   if (patch.contains("process_rules")) {
     size_t n = patch["process_rules"].is_array() ? patch["process_rules"].size() : 0;

@@ -2,6 +2,7 @@
 // 文件：yolo.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "yolo.h"
+#include "gpu.h"
 
 // 动态加载 ORT C API，避免链接 onnxruntime.lib；DLL 与程序同目录即可
 #include "../_deps/ort/include/onnxruntime_c_api.h"
@@ -105,21 +106,16 @@ bool YoloRuntime::load(const std::string& model_path, const std::string& device)
   api->SetInterOpNumThreads(so, 1);
   api->SetSessionExecutionMode(so, ORT_SEQUENTIAL);
 
-  bool dml_ok = false;
-  if (device != "cpu") {
-    // DirectML 的 device_id=0 由 Windows 每应用 GPU 偏好决定
-    const char* keys[1] = {"device_id"};
-    const char* values[1] = {"0"};
-    auto st = api->SessionOptionsAppendExecutionProvider(
-        so, "DmlExecutionProvider", keys, values, 1);
-    if (st == nullptr) {
-      dml_ok = true;
-    } else {
-      log_warn(std::string("DirectML 不可用，回退 CPU: ") + api->GetErrorMessage(st));
-      api->ReleaseStatus(st);
-    }
+  // 显式绑定 select_gpu() 选定的物理适配器，不依赖系统 GPU 偏好与默认卡
+  GpuSelection sel = select_gpu(device);
+  std::string bind_err;
+  if (!bind_dml(api, env, so, sel, bind_err)) {
+    last_error_ = "DirectML 显式绑定失败: " + bind_err;
+    log_warn("YOLO " + last_error_);
+    api->ReleaseSessionOptions(so);
+    return false;
   }
-  backend_ = dml_ok ? "ONNX Runtime · DirectML" : "ONNX Runtime · CPU";
+  backend_ = sel.label;
 
   OrtSession* sess = nullptr;
   auto status = api->CreateSession(env, to_wide(model_path).c_str(), so, &sess);

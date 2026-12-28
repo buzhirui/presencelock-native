@@ -2,6 +2,7 @@
 // 文件：face.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "face.h"
+#include "gpu.h"
 #include "../_deps/ort/include/onnxruntime_c_api.h"
 
 namespace pl {
@@ -98,20 +99,15 @@ bool FaceRuntime::load(const std::string& model_path, const std::string& device,
   api->SetInterOpNumThreads(so, 1);
   api->SetSessionExecutionMode(so, ORT_SEQUENTIAL);
 
-  bool dml_ok = false;
-  if (device != "cpu") {
-    const char* keys[1] = {"device_id"};
-    const char* values[1] = {"0"};
-    auto st = api->SessionOptionsAppendExecutionProvider(
-        so, "DmlExecutionProvider", keys, values, 1);
-    if (st == nullptr) {
-      dml_ok = true;
-    } else {
-      log_warn(std::string("人脸检测 DirectML 不可用，回退 CPU: ") + api->GetErrorMessage(st));
-      api->ReleaseStatus(st);
-    }
+  GpuSelection sel = select_gpu(device);
+  std::string bind_err;
+  if (!bind_dml(api, env, so, sel, bind_err)) {
+    last_error_ = "DirectML 显式绑定失败: " + bind_err;
+    log_warn("人脸 " + last_error_);
+    api->ReleaseSessionOptions(so);
+    return false;
   }
-  backend_ = dml_ok ? "ONNX Runtime · DirectML" : "ONNX Runtime · CPU";
+  backend_ = sel.label;
 
   OrtSession* sess = nullptr;
   auto status = api->CreateSession(env, to_wide(model_path).c_str(), so, &sess);

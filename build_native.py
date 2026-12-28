@@ -32,7 +32,7 @@ for _stream in (sys.stdout, sys.stderr):
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 
-SRCS = ["config", "yolo", "face", "pose", "detector", "ir", "samples", "dimmer", "update", "models", "app", "ui", "main"]
+SRCS = ["config", "gpu", "yolo", "face", "pose", "detector", "ir", "samples", "dimmer", "update", "models", "app", "ui", "main"]
 LIBS = [
     "opencv_world4100.lib", "_deps/webview2/build/native/x64/WebView2Loader.dll.lib",
     "WindowsApp.lib", "kernel32.lib", "user32.lib",

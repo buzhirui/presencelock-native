@@ -119,13 +119,15 @@ function syncGPURow() {
   const integrated = list.find((g) => !g.discrete);
   const installed = Array.isArray(cfg.installed_models) ? cfg.installed_models : null;
   const has = (k) => !installed || !installed.length || installed.includes(k);
+  // igpu 是内部档位，与 cpu 共用 yolov8n.onnx，installed_models 通常只记录 cpu
+  const hasIntegrated = () => has('igpu') || has('cpu');
   // 没有可用的 GPU 推理档位（无显卡或仅 CPU 模型）时隐藏推理设备选项
-  const hasGpuOption = (has('dgpu') && !!discrete) || (has('igpu') && !!integrated);
+  const hasGpuOption = (has('dgpu') && !!discrete) || (hasIntegrated() && !!integrated);
   row.hidden = !hasGpuOption;
   if (row.hidden) return;
   const opts = [{ v: 'auto', t: '自动（系统默认）' }];
   if (has('dgpu') && discrete) opts.push({ v: 'dgpu', t: `独显 · ${discrete.name}` });
-  if (has('igpu') && integrated) opts.push({ v: 'igpu', t: `集显 · ${integrated.name}` });
+  if (hasIntegrated() && integrated) opts.push({ v: 'igpu', t: `集显 · ${integrated.name}` });
   opts.push({ v: 'cpu', t: 'CPU 处理器' });
   const sel = $('s-gpu');
   sel.innerHTML = '';
@@ -711,7 +713,9 @@ function handleMessage(msg) {
         if ($('about-samples')) $('about-samples').textContent = msg.sample_dir || info.sampleDir || '自动选择';
         if ($('about-model')) {
           const paths = cfg.model_paths || {};
-          const mf = paths[cfg.compute_device] || Object.values(paths)[0] || 'models/yolov8n.onnx';
+          const mf = paths[cfg.compute_device] ||
+                     (cfg.compute_device === 'igpu' ? paths.cpu : '') ||
+                     Object.values(paths)[0] || 'models/yolov8n.onnx';
           $('about-model').textContent = `${mf}（${msg.compute_backend || 'ONNX Runtime'}）`;
         }
         syncControls();

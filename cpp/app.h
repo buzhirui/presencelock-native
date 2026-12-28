@@ -47,7 +47,6 @@ struct MonitorState {
   std::string log_path;
   std::string sample_dir;
   std::vector<CameraInfo> cameras;
-  std::vector<std::string> gpus;
   std::string version;
   std::vector<std::string> installed_models;
   json learn_result = json::object();
