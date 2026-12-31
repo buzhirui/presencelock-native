@@ -1,8 +1,9 @@
-// PresenceLock 2.1.26 · Native — 配置实现：config.json 读写与默认值、显卡/摄像头枚举、游戏进程识别与程序清单规则匹配
+// PresenceLock 2.1.28 · Native — 配置实现：config.json 读写与默认值、显卡/摄像头枚举、游戏进程识别与程序清单规则匹配
 // 文件：config.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "config.h"
 #include "gpu.h"
+#include "models.h"
 #include "update.h"
 #include <cwctype>
 #include <dshow.h>
@@ -48,6 +49,7 @@ json default_config() {
       {"efficiency_mode", true},
       {"gpu_pref", 0},
       {"compute_device", "auto"},
+      {"core_model", "yolov8n"},
       {"installed_models", json::array()},
       {"model_paths", json::object()},
       // 首次运行引导与更新差异追踪（模型版本以程序适配清单为准）
@@ -198,11 +200,16 @@ bool sample_dir_usable(const std::string& p) {
 
 // 读取摄像头设备编号（字符串形式）
 std::string Config::camera() const { return text(data, "camera", "3"); }
-// 读取推理设备偏好（dgpu/igpu/cpu）
+// 读取推理设备偏好（dgpu/igpu/cpu/auto），与核心模型选择相互独立
 std::string Config::compute_device() const {
   auto d = to_lower(text(data, "compute_device", "auto"));
   if (d == "dgpu" || d == "igpu" || d == "cpu" || d == "auto") return d;
   return "auto";
+}
+// 读取当前启用的核心模型规格键（yolov8s / yolov8n）
+std::string Config::core_model() const {
+  auto k = to_lower(text(data, "core_model", "yolov8n"));
+  return (k == "yolov8s" || k == "yolov8n") ? k : "yolov8n";
 }
 
 // 读取检测组合预设名
@@ -288,22 +295,32 @@ std::vector<std::string> Config::installed_models() const {
   return out;
 }
 
-// 按模型键查找本地模型文件路径
-std::string Config::model_path_for(const std::string& dev) const {
-  std::string rel;
+// 按模型键查找本地模型文件路径（与推理设备解耦）
+std::string Config::model_path_for(const std::string& key) const {
+  // 兼容旧调用传入 compute_device：统一映射到当前启用的核心模型
+  std::string k = key;
+  if (k.empty() || k == "auto" || k == "dgpu" || k == "igpu" || k == "cpu")
+    k = core_model();
+  const ModelSpec* spec = find_model_spec(k);
+  std::vector<std::string> candidates;
   if (data.contains("model_paths") && data["model_paths"].is_object()) {
-    auto& mp = data["model_paths"];
-    if (mp.contains(dev) && mp[dev].is_string()) rel = mp[dev].get<std::string>();
-    // 集显与 CPU 共用 yolov8n.onnx（igpu 为内部档位，不出现在 installed_models）；
-    // 绝不能回退到 installed[0] 的 yolov8s.onnx，否则集显会误跑独显模型
-    if (rel.empty() && dev == "igpu" && mp.contains("cpu") && mp["cpu"].is_string())
-      rel = mp["cpu"].get<std::string>();
-    if (rel.empty()) {
-      auto installed = installed_models();
-      if (!installed.empty() && mp.contains(installed[0]) && mp[installed[0]].is_string())
-        rel = mp[installed[0]].get<std::string>();
-    }
+    const auto& mp = data["model_paths"];
+    auto push_bound = [&](const std::string& name) {
+      if (mp.contains(name) && mp[name].is_string()) {
+        std::string v = mp[name].get<std::string>();
+        if (!v.empty()) {
+          std::replace(v.begin(), v.end(), '/', '\\');
+          candidates.push_back(v);
+        }
+      }
+    };
+    push_bound(k);
+    if (k != core_model()) push_bound(core_model());
   }
+  // 配置未绑定或文件缺失时，退到该模型规格的默认相对路径
+  if (spec) candidates.push_back(std::string("models\\") + spec->file);
+  if (k != core_model()) candidates.push_back(std::string("models\\") + (core_model() == "yolov8s" ? "yolov8s.onnx" : "yolov8n.onnx"));
+
   std::vector<std::string> bases = {
       join_path(pl::app_dir(), "resources\\backend"),
       pl::app_dir(),
@@ -317,15 +334,11 @@ std::string Config::model_path_for(const std::string& dev) const {
     }
     return {};
   };
-  if (!rel.empty()) {
+  for (const auto& rel : candidates) {
     auto found = try_rel(rel);
     if (!found.empty()) return found;
   }
-  for (auto& base : bases) {
-    auto f = join_path(base, "models\\yolov8n.onnx");
-    if (file_exists(f)) return f;
-  }
-  return join_path(bases[0], "models\\yolov8n.onnx");
+  return join_path(bases[0], candidates.empty() ? "models\\yolov8n.onnx" : candidates.front());
 }
 
 // 加载 ONNX 模型并初始化会话
@@ -333,6 +346,7 @@ Config Config::load() {
   Config c;
   c.path = config_path();
   c.data = default_config();
+  bool migrated = false;
   if (file_exists(c.path)) {
     try {
       std::ifstream f(fs::u8path(c.path));
@@ -367,6 +381,46 @@ Config Config::load() {
           int pref = integer(raw, "gpu_pref", 0);
           c.data["compute_device"] = pref == 1 ? "igpu" : (pref == 2 ? "dgpu" : "auto");
         }
+        // 模型键迁移：旧版按设备命名的 dgpu/cpu/igpu 档位映射到按权重规格命名，
+        // 与 compute_device 解耦；compute_device 保留用户原选择，仅做硬件可用性收敛。
+        auto migrate_key = [](const std::string& k) -> std::string {
+          if (k == "dgpu") return "yolov8s";
+          if (k == "cpu" || k == "igpu") return "yolov8n";
+          return k;
+        };
+        if (c.data.contains("installed_models") && c.data["installed_models"].is_array()) {
+          json next = json::array();
+          for (const auto& v : c.data["installed_models"]) {
+            if (!v.is_string()) continue;
+            std::string mk = migrate_key(v.get<std::string>());
+            if (mk != v.get<std::string>()) migrated = true;
+            if (std::find(next.begin(), next.end(), json(mk)) == next.end())
+              next.push_back(mk);
+          }
+          c.data["installed_models"] = next;
+        }
+        for (const char* obj_key : {"model_paths", "model_versions"}) {
+          if (!c.data.contains(obj_key) || !c.data[obj_key].is_object()) continue;
+          json next = json::object();
+          for (auto it = c.data[obj_key].begin(); it != c.data[obj_key].end(); ++it) {
+            std::string mk = migrate_key(it.key());
+            if (mk != it.key()) migrated = true;
+            if (!next.contains(mk)) next[mk] = it.value();
+          }
+          c.data[obj_key] = next;
+        }
+        std::string cm = raw.contains("core_model")
+                             ? to_lower(text(c.data, "core_model", ""))
+                             : "";
+        auto installed = c.installed_models();
+        bool has_s = std::find(installed.begin(), installed.end(), "yolov8s") != installed.end();
+        bool has_n = std::find(installed.begin(), installed.end(), "yolov8n") != installed.end();
+        if (cm != "yolov8s" && cm != "yolov8n") {
+          cm = (c.compute_device() == "dgpu" && has_s) || (has_s && !has_n)
+                   ? "yolov8s" : "yolov8n";
+          c.data["core_model"] = cm;
+          migrated = true;
+        }
       }
     } catch (...) {
       log_warn("读取 config.json 失败，改用默认配置");
@@ -375,8 +429,9 @@ Config Config::load() {
   auto sd = trim(text(c.data, "sample_dir", ""));
   if (!sample_dir_usable(sd)) {
     c.data["sample_dir"] = default_sample_dir();
-    c.save();
+    migrated = true;
   }
+  if (migrated) c.save();
   c.sample_dir = text(c.data, "sample_dir");
   std::error_code ec;
   fs::create_directories(fs::u8path(c.sample_dir), ec);

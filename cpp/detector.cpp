@@ -1,4 +1,4 @@
-// PresenceLock 2.1.26 · Native — 综合存在检测器实现：按预设装配 YOLO/人脸/姿态/HOG 通道并做 AND 融合判定
+// PresenceLock 2.1.28 · Native — 综合存在检测器实现：按预设装配 YOLO/人脸/姿态/HOG 通道并做 AND 融合判定
 // 文件：detector.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "detector.h"
@@ -58,7 +58,8 @@ bool PersonDetector::configure(const Config& cfg) {
     log_info("姿态推理后端：" + PoseRuntime::instance().backend() + "（YOLOv8n-pose）");
   hog_.setSVMDetector(cv::HOGDescriptor::getDefaultPeopleDetector());
   hog_ready_ = true;
-  bool yolo_ok = YoloRuntime::instance().load(cfg.model_path_for(compute_device_), compute_device_);
+  // 核心模型与推理设备正交：模型路径按 core_model 解析，执行后端按 compute_device 绑定
+  bool yolo_ok = YoloRuntime::instance().load(cfg.model_path_for(cfg.core_model()), compute_device_);
   if (!yolo_ok) log_warn("YOLO 模型加载失败: " + YoloRuntime::instance().last_error());
   return yolo_ok;
 }

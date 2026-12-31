@@ -1,4 +1,4 @@
-// PresenceLock 2.1.26 · Native — 主应用实现：监控主循环、锁屏判定与倒计时、摄像头/游戏模式/更新调度、配置补丁与状态推送
+// PresenceLock 2.1.28 · Native — 主应用实现：监控主循环、锁屏判定与倒计时、摄像头/游戏模式/更新调度、配置补丁与状态推送
 // 文件：app.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "app.h"
@@ -38,7 +38,7 @@ std::vector<std::string> keys_from_json(const json& arr) {
   }
   return out;
 }
-// 从 "2.1.26 · Native" 中取出纯版本号
+// 从 "2.1.28 · Native" 中取出纯版本号
 std::string version_core(const std::string& v) {
   size_t p = v.find_first_not_of("vV");
   if (p == std::string::npos) return "";
@@ -52,10 +52,10 @@ bool has_discrete_gpu() {
   }
   return false;
 }
-// 按固定顺序规整模型键集合
+// 按固定顺序规整模型键集合（按模型规格，与推理设备无关）
 std::vector<std::string> order_model_keys(const std::vector<std::string>& keys) {
   std::vector<std::string> ordered;
-  for (const char* k : {"dgpu", "igpu", "cpu", "scrfd", "pose"}) {
+  for (const char* k : {"yolov8s", "yolov8n", "scrfd", "pose"}) {
     if (std::find(keys.begin(), keys.end(), k) != keys.end()) ordered.push_back(k);
   }
   return ordered;
@@ -63,22 +63,19 @@ std::vector<std::string> order_model_keys(const std::vector<std::string>& keys) 
 // 是否包含核心人体模型
 bool has_core_model(const std::vector<std::string>& keys) {
   return std::any_of(keys.begin(), keys.end(), [](const std::string& k) {
-    return k == "dgpu" || k == "igpu" || k == "cpu";
+    return k == "yolov8s" || k == "yolov8n";
   });
 }
-// 按已选模型集合选择核心推理设备；当前设备合法时保持不变
-std::string choose_core_device(const std::vector<std::string>& ordered,
-                               const std::string& current) {
-  if (std::find(ordered.begin(), ordered.end(), current) != ordered.end() &&
-      (current == "dgpu" || current == "igpu" || current == "cpu")) {
-    return current;
-  }
-  for (const char* k : {"dgpu", "igpu", "cpu"}) {
-    if (std::find(ordered.begin(), ordered.end(), k) != ordered.end()) return k;
-  }
-  return "cpu";
+// 根据已选核心模型与当前启用核心模型，确定下一步应启用的核心模型
+std::string choose_core_model(const std::vector<std::string>& ordered,
+                              const std::string& current) {
+  if (std::find(ordered.begin(), ordered.end(), current) != ordered.end())
+    return current;  // 当前核心模型仍可用则保持不变
+  if (std::find(ordered.begin(), ordered.end(), "yolov8s") != ordered.end())
+    return "yolov8s";
+  return "yolov8n";
 }
-// 写入程序适配的模型路径与版本绑定（含 igpu/cpu 共用文件）
+// 写入程序适配的模型路径与版本绑定；路径按模型规格键存储，不再按设备键存储
 void write_model_bindings(Config& cfg, const std::vector<std::string>& ordered) {
   cfg.data["model_paths"] = json::object();
   cfg.data["model_versions"] = json::object();
@@ -87,11 +84,6 @@ void write_model_bindings(Config& cfg, const std::vector<std::string>& ordered) 
     if (!s) continue;
     cfg.data["model_paths"][k] = std::string("models/") + s->file;
     cfg.data["model_versions"][k] = s->version;
-    // 集显与 CPU 共用 yolov8n.onnx，仅选 igpu 时也补齐 cpu 路径绑定
-    if (k == "igpu" && std::find(ordered.begin(), ordered.end(), "cpu") == ordered.end()) {
-      cfg.data["model_paths"]["cpu"] = std::string("models/") + s->file;
-      cfg.data["model_versions"]["cpu"] = s->version;
-    }
   }
 }
 // 按人脸与姿态通道推导检测组合预设；既无 SCRFD 也无姿态时对应「仅核心」轻量组合
@@ -100,13 +92,14 @@ std::string preset_from_selection(bool scrfd, bool pose) {
        : scrfd ? "face_enhanced"
        : pose ? "pose_guard" : "core_only";
 }
-// 按本机硬件剔除不可用的模型键（无独显时剔除 dgpu），并保证至少有一个核心人体模型
+// 过滤未知模型键并去重，保证至少有一个核心人体模型；
+// 模型可用性只由清单决定，硬件门禁仅作用于推理设备，不隐藏 yolov8s
 std::vector<std::string> filter_supported_keys(const std::vector<std::string>& keys,
                                                bool has_dgpu) {
   std::vector<std::string> out;
   for (const auto& k : keys) {
-    if (k == "dgpu" && !has_dgpu) continue;
-    if (find_model_spec(k)) out.push_back(k);
+    if (!find_model_spec(k)) continue;
+    if (std::find(out.begin(), out.end(), k) == out.end()) out.push_back(k);
   }
   if (!has_core_model(out)) {
     auto rec = recommend_model_keys(has_dgpu);
@@ -313,38 +306,20 @@ void App::start_detection() {
   monitor_loop();
 }
 
-// 硬件迁移：无独显设备不保留 dgpu 模型绑定与设备选择，避免给出不可用的 YOLOv8s 选项
+// 硬件门禁：仅收敛物理设备上不可用的推理设备，不改动用户已选模型与核心模型
 void App::normalize_hardware_config() {
-  if (has_discrete_gpu()) return;
   std::lock_guard<std::mutex> lk(cfg_mu_);
-  bool changed = false;
-  auto installed = cfg_.installed_models();
-  auto filtered = filter_supported_keys(installed, false);
-  if (filtered != installed) {
-    cfg_.data["installed_models"] = filtered;
-    write_model_bindings(cfg_, filtered);
-    changed = true;
-  }
   std::string dev = cfg_.compute_device();
-  if (dev == "dgpu") {
-    std::string next = choose_core_device(filtered, "cpu");
-    cfg_.data["compute_device"] = next;
-    cfg_.data["gpu_pref"] = pref_from_device(next);
-    changed = true;
-  }
-  if (cfg_.data.contains("model_paths") && cfg_.data["model_paths"].is_object() &&
-      cfg_.data["model_paths"].contains("dgpu")) {
-    cfg_.data["model_paths"].erase("dgpu");
-    if (cfg_.data["model_versions"].is_object()) cfg_.data["model_versions"].erase("dgpu");
-    changed = true;
-  }
-  if (changed) {
-    cfg_.save();
-    log_info("本机无独立显卡，已移除 YOLOv8s（独显）绑定并切换到集显/CPU 模型");
-  }
+  if (device_available(dev)) return;
+  std::string next = device_available("igpu") ? "igpu" : "cpu";
+  cfg_.data["compute_device"] = next;
+  cfg_.data["gpu_pref"] = pref_from_device(next);
+  cfg_.save();
+  log_info("本机未检测到请求推理设备，已收敛为 " + device_label(next) +
+           "（用户已选模型保持不变）");
 }
 
-// 首次运行引导：扫描 GPU/摄像头并推送模型清单与推荐方案（无独显时不展示 YOLOv8s）
+// 首次运行引导：扫描 GPU/摄像头并推送全部模型清单与推荐方案（推荐受硬件影响，选择不受限）
 void App::start_onboarding() {
   json gpus = json::array();
   bool has_dgpu = has_discrete_gpu();
@@ -356,11 +331,14 @@ void App::start_onboarding() {
   for (const auto& c : devices_) {
     cameras.push_back({{"index", c.first}, {"name", c.second}});
   }
+  auto rec = recommend_model_keys(has_dgpu);
+  std::unordered_set<std::string> rec_set(rec.begin(), rec.end());
   json models = json::array();
   for (const auto& s : model_specs()) {
     if (!s.visible) continue;
-    if (s.key == "dgpu" && !has_dgpu) continue;
-    models.push_back(spec_json(s));
+    json j = spec_json(s);
+    j["recommended"] = rec_set.count(s.key) > 0;
+    models.push_back(j);
   }
   if (ui_) {
     ui_->push_setup({{"type", "onboarding"},
@@ -380,9 +358,9 @@ void App::finish_onboarding(const json& selected) {
     auto ordered = order_model_keys(keys);
     cfg_.data["installed_models"] = ordered;
     write_model_bindings(cfg_, ordered);
-    std::string core = choose_core_device(ordered, "cpu");
-    cfg_.data["compute_device"] = core;
-    cfg_.data["gpu_pref"] = pref_from_device(core);
+    // 核心模型独立于推理设备；仅在已选核心模型不含当前模型时切换
+    cfg_.data["core_model"] = choose_core_model(ordered, cfg_.core_model());
+    cfg_.data["gpu_pref"] = pref_from_device(cfg_.compute_device());
     bool scrfd = std::find(ordered.begin(), ordered.end(), "scrfd") != ordered.end();
     bool pose = std::find(ordered.begin(), ordered.end(), "pose") != ordered.end();
     bool face = scrfd || pose;  // 仅核心组合不启用人脸/姿态辅助通道
@@ -487,7 +465,6 @@ json App::model_manager_data() const {
   json new_names = json::array();
   for (const auto& key : new_model_keys()) {
     if (have.count(key)) continue;
-    if (key == "dgpu" && !has_dgpu) continue;
     new_set.insert(key);
     const ModelSpec* s = find_model_spec(key);
     if (s) new_names.push_back(s->title);
@@ -495,7 +472,6 @@ json App::model_manager_data() const {
   json models = json::array();
   for (const auto& s : model_specs()) {
     if (!s.visible) continue;
-    if (s.key == "dgpu" && !has_dgpu) continue;
     json j = spec_json(s);
     j["selected"] = have.count(s.key) > 0;
     j["downloaded"] = model_ready(cfg_, s.key);
@@ -504,12 +480,13 @@ json App::model_manager_data() const {
     models.push_back(j);
   }
   return {{"ok", true}, {"models", models}, {"installed", installed},
-          {"compute_device", device}, {"has_dgpu", has_dgpu},
+          {"compute_device", device}, {"core_model", cfg_.core_model()},
+          {"has_dgpu", has_dgpu},
           {"catalog_version", model_catalog_version()},
           {"new_models", new_names}};
 }
 
-// 模型管理：保存重选模型；辅助模型动态停用/启用，核心推理设备变更才要求强制重启
+// 模型管理：保存重选模型；辅助模型动态停用/启用，核心模型或推理设备变更才要求重启
 json App::save_model_selection(const json& selected) {
   auto keys = filter_supported_keys(keys_from_json(selected), has_discrete_gpu());
   if (!has_core_model(keys)) {
@@ -518,23 +495,23 @@ json App::save_model_selection(const json& selected) {
   }
   std::vector<std::string> to_download;
   auto ordered = order_model_keys(keys);
-  std::string old_device, new_device, preset;
+  std::string old_core, new_core, device, preset;
   bool needs_restart = false;
   {
     std::lock_guard<std::mutex> lk(cfg_mu_);
-    old_device = cfg_.compute_device();
+    old_core = cfg_.core_model();
+    device = cfg_.compute_device();
     cfg_.data["installed_models"] = ordered;
     write_model_bindings(cfg_, ordered);
     for (const auto& k : ordered) {
       if (!model_ready(cfg_, k)) to_download.push_back(k);
     }
-    // 核心推理设备变更需要切换物理显卡 / ORT 执行提供程序，必须重启才能完全生效
-    new_device = choose_core_device(ordered, old_device);
-    needs_restart = (new_device != old_device);
-    if (needs_restart) {
-      cfg_.data["compute_device"] = new_device;
-      cfg_.data["gpu_pref"] = pref_from_device(new_device);
-    }
+    // 启用核心模型变更需要重建 ONNX 会话，必须重启才能完全生效；
+    // 推理设备仍由设置页独立控制，不因模型勾选而自动改写。
+    new_core = choose_core_model(ordered, old_core);
+    needs_restart = (new_core != old_core);
+    cfg_.data["core_model"] = new_core;
+    cfg_.data["gpu_pref"] = pref_from_device(device);
     bool scrfd = std::find(ordered.begin(), ordered.end(), "scrfd") != ordered.end();
     bool pose = std::find(ordered.begin(), ordered.end(), "pose") != ordered.end();
     bool face = scrfd || pose;  // 「仅核心」组合停用全部人脸辅助通道
@@ -550,17 +527,17 @@ json App::save_model_selection(const json& selected) {
   }
   json dl = json::array();
   for (const auto& k : to_download) dl.push_back(k);
-  log_info("模型管理：已保存 " + std::to_string(ordered.size()) + " 个模型，设备=" +
-           device_label(new_device) + "，组合=" + preset +
-           (needs_restart ? "（核心设备变更，需重启）" : "（动态生效）"));
+  log_info("模型管理：已保存 " + std::to_string(ordered.size()) + " 个模型，核心模型=" +
+           new_core + "，设备=" + device_label(device) + "，组合=" + preset +
+           (needs_restart ? "（核心模型变更，需重启）" : "（动态生效）"));
   if (ui_) ui_->push_setup({{"type", "setup_done"}, {"step", "model_manager"}});
   json res = {{"ok", true}, {"needs_restart", needs_restart},
-              {"installed", ordered}, {"compute_device", new_device},
-              {"model_preset", preset}, {"to_download", dl}};
+              {"installed", ordered}, {"compute_device", device},
+              {"core_model", new_core}, {"model_preset", preset}, {"to_download", dl}};
   if (needs_restart) {
-    res["restart_reason"] = "核心推理设备由「" + device_label(old_device) +
-        "」切换为「" + device_label(new_device) +
-        "」，需要重启程序以切换到对应的物理显卡 / 推理后端。";
+    res["restart_reason"] = "核心人体模型由「" + old_core +
+        "」切换为「" + new_core +
+        "」，需要重启程序以重新加载 ONNX 推理会话。";
     return res;
   }
   // 动态重载检测器：取消的模型立即停用，新增且已缓存的模型立即启用；
@@ -673,7 +650,7 @@ MonitorState App::state_snapshot() const {
     s.timeout = cfg_.timeout();
     s.compute_device = cfg_.compute_device();
     s.installed_models = cfg_.installed_models();
-    s.model_path = cfg_.model_path_for(cfg_.compute_device());
+    s.model_path = cfg_.model_path_for(cfg_.core_model());
     s.config_path = cfg_.path;
     s.sample_dir = cfg_.sample_dir;
     s.log_path = cfg_.log_path;
@@ -787,6 +764,16 @@ void App::apply_config_patch(const json& patch) {
     old_eff = cfg_.efficiency_mode();
     old_dim = cfg_.dim_seconds();
     cfg_.merge(patch);
+    // 推理设备硬件门禁：仅拦物理设备不存在的选择，与已选模型无关
+    if (patch.contains("compute_device")) {
+      std::string want = to_lower(patch.value("compute_device", std::string("auto")));
+      if (!device_available(want)) {
+        log_warn("请求推理设备 " + want + " 在当前硬件不可用，已忽略");
+        cfg_.data["compute_device"] = old_dev;
+      } else {
+        cfg_.data["gpu_pref"] = pref_from_device(want);
+      }
+    }
     // 观察模式同时保存在运行时原子标志中，避免通用配置补丁只改文件导致开关被状态回推打回
     if (patch.contains("inspect")) inspect_ = cfg_.inspect();
     // 摄像头不支持 Hello 时强制关闭 IR

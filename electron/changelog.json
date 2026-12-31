@@ -1,6 +1,36 @@
 {
   "versions": [
     {
+      "version": "2.1.28",
+      "date": "2026-12-28",
+      "highlights": [
+        "推理设备与核心模型解耦：CPU / 集显 / 独显与 YOLOv8n / YOLOv8s 可自由组合，硬件门禁只拦物理设备不存在的情况",
+        "旧配置自动迁移，已选模型与推理设备偏好完整保留"
+      ],
+      "changes": [
+        "模型清单改按权重规格命名（yolov8s / yolov8n），移除 dgpu / cpu / igpu 设备档位；core_model 成为独立配置项，model_path_for 按模型键解析",
+        "设备选项由物理显卡列表驱动，与已安装模型无关；无独显时仍可下载 YOLOv8s，但界面给出「无独显较慢」软提示，推荐仍按硬件能力给出",
+        "硬件可用性收敛只作用于 compute_device，不再删除用户已选模型；旧版 dgpu/cpu/igpu 配置在 Config::load 自动迁移",
+        "核心模型切换需重启加载 ONNX 会话，推理设备切换仍由设置页独立控制"
+      ],
+      "new_models": []
+    },
+    {
+      "version": "2.1.27",
+      "date": "2026-12-28",
+      "highlights": [
+        "GPU 显式绑定物理适配器：DXGI 枚举过滤虚拟/软件卡并按 PCI 去重，yolo/face/pose 共用选卡与 DML 绑定，不再依赖 Windows 每应用 GPU 偏好注册表",
+        "修复首次配置人脸 ONNX 被跳过的问题，以及集显选项消失的问题"
+      ],
+      "changes": [
+        "新增 cpp/gpu.h/.cpp 作为选卡单一真源，使用 ORT 1.24 的 GetEpDevices + SessionOptionsAppendExecutionProvider_V2 按 DxgiAdapterNumber 显式绑定 DmlExecutionProvider",
+        "删除 apply_gpu_preference() 与 SetupDi 第二套枚举，界面、引导与独显判断统一取自 list_gpu_adapters()",
+        "修复 detector.cpp::configure() 中 face_on 在 face_gpu_ready_ 赋值前调用 enabled() 的顺序错误，人脸推理恢复 SCRFD + DirectML 独显",
+        "igpu 与 cpu 共用 yolov8n.onnx，renderer.js::syncGPURow 改为 has('igpu')||has('cpu')，Config::model_path_for('igpu') 优先取 cpu 绑定"
+      ],
+      "new_models": []
+    },
+    {
       "version": "2.1.26",
       "date": "2026-12-25",
       "highlights": [

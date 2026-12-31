@@ -28,7 +28,7 @@ from winreg import (
 )
 
 APP_NAME = "PresenceLock"
-APP_VERSION = "2.1.26"
+APP_VERSION = "2.1.28"
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\PresenceLock"
 DEFAULT_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")),
                            "Programs", "PresenceLock")
@@ -430,6 +430,7 @@ def do_install(install_dir: str, desktop: bool = True, shortcuts: bool = True,
         else:
             cfg = {}
         cfg.setdefault("sample_truth_window", cfg.get("input_window", 2.0))
+        cfg.setdefault("core_model", "yolov8n")
         cfg.setdefault("installed_models", [])
         cfg.setdefault("model_paths", {})
         cfg.setdefault("onboarding_done", False)

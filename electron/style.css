@@ -1,4 +1,4 @@
-/* PresenceLock 2.1.26 · Native — 主界面样式表：深浅色卡片布局、侧栏、滑块、胶囊开关与全屏自适应 */
+/* PresenceLock 2.1.28 · Native — 主界面样式表：深浅色卡片布局、侧栏、滑块、胶囊开关与全屏自适应 */
 /* 文件：style.css */
 
 :root {
@@ -457,6 +457,7 @@ body {
 .badge.rec { border-color: var(--blue-border); color: var(--blue); background: var(--card); }
 .badge.ok { border-color: var(--green); color: var(--green); }
 .badge.core { border-color: var(--amber-border); color: var(--amber); }
+.badge.warn { border-color: var(--amber); color: var(--amber); }
 .badge.new { border-color: var(--blue); color: var(--blue); background: var(--blue-soft, var(--card)); }
 .setup-modal { width: 660px; max-width: 94vw; }
 .setup-scan {

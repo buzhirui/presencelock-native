@@ -1,4 +1,4 @@
-// PresenceLock 2.1.26 · Native — 统一 GPU 适配器枚举与 DirectML 显式绑定
+// PresenceLock 2.1.28 · Native — 统一 GPU 适配器枚举与 DirectML 显式绑定
 // 文件：gpu.cpp（由 build_native.py / MSVC x64 编译）
 //
 // 设计要点：
@@ -99,6 +99,17 @@ std::vector<GpuAdapterInfo> list_gpu_adapters() {
     out.push_back(std::move(info));
   }
   return out;
+}
+
+// 硬件可用性门禁：仅按物理适配器判断，不因用户所选模型而禁用任何设备
+bool device_available(const std::string& compute_device) {
+  if (compute_device == "cpu" || compute_device == "auto") return true;
+  auto adapters = list_gpu_adapters();
+  if (compute_device == "dgpu") {
+    for (const auto& a : adapters) if (a.discrete) return true;
+    return false;
+  }
+  return !adapters.empty();  // igpu
 }
 
 GpuSelection select_gpu(const std::string& compute_device) {

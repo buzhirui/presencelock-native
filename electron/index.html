@@ -145,7 +145,7 @@
           <div class="setting-item">
             <div class="setting-row"><label for="s-gpu">推理设备</label><span class="value" id="v-gpu">自动</span></div>
             <select class="select" id="s-gpu"></select>
-            <div class="hint">切换设备会加载对应模型，需重启程序生效</div>
+            <div class="hint">推理设备与核心模型独立选择；切换设备需重启程序生效</div>
           </div>
         </div>
 
@@ -283,7 +283,7 @@
         </div>
         <div class="divider"></div>
         <div class="model-list" id="model-manager-list"></div>
-        <div class="hint" id="model-manager-tip">至少保留一个核心人体模型；仅在检测到独立显卡时显示 YOLOv8s。取消勾选仅停用该模型，不会删除已下载文件；取消全部辅助模型后，检测组合会自动切换为「仅核心 · 最轻量」。保存并应用后立即生效；仅当切换核心推理设备（独显 / 集显 / CPU）时会弹窗重启程序。带「新版新增」标记的模型是新版程序新增的可选模型。</div>
+        <div class="hint" id="model-manager-tip">至少保留一个核心人体模型（YOLOv8n / YOLOv8s）；模型与推理设备独立选择，无独显也可选用 YOLOv8s，但会提示推理较慢。取消勾选仅停用该模型，不会删除已下载文件；取消全部辅助模型后，检测组合会自动切换为「仅核心 · 最轻量」。保存并应用后立即生效；仅当切换当前启用的核心模型时会弹窗重启程序。带「新版新增」标记的模型是新版程序新增的可选模型。</div>
       </div>
     </section>
 
@@ -292,7 +292,7 @@
         <div class="card-title">关于 PresenceLock</div>
         <div class="card-sub">摄像头存在检测 · 持续无人自动锁屏</div>
         <div class="divider"></div>
-        <div class="kv"><span>版本</span><span id="about-version">2.1.26 · Native</span></div>
+        <div class="kv"><span>版本</span><span id="about-version">2.1.28 · Native</span></div>
         <div class="kv"><span>判定规则</span><span>YOLOv8 + 人脸 / 姿态双通道确认（AND）</span></div>
         <div class="kv"><span>模型</span><span id="about-model">models/yolov8n.onnx</span></div>
         <div class="kv"><span>配置文件</span><span id="about-config">程序目录/config.json</span></div>

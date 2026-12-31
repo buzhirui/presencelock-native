@@ -1,4 +1,4 @@
-// PresenceLock 2.1.26 · Native — 统一 GPU 适配器枚举与 DirectML 显式绑定（单一真源）
+// PresenceLock 2.1.28 · Native — 统一 GPU 适配器枚举与 DirectML 显式绑定（单一真源）
 // 文件：gpu.h（由 build_native.py / MSVC x64 编译）
 
 #pragma once
@@ -31,6 +31,10 @@ struct GpuSelection {
 
 // 枚举全部可用物理适配器（过滤虚拟/软件/重复 PCI 设备）
 std::vector<GpuAdapterInfo> list_gpu_adapters();
+
+// 判断推理设备在当前硬件上是否可用（唯一硬件门禁，与模型规格无关）
+// cpu 永远可用；dgpu 需要物理独显；igpu 需要任意物理适配器；auto 允许并自动回退
+bool device_available(const std::string& compute_device);
 
 // 按推理设备偏好选出目标适配器；结果与进程内缓存一致
 GpuSelection select_gpu(const std::string& compute_device);

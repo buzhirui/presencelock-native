@@ -1,4 +1,4 @@
-// PresenceLock 2.1.26 · Native — 配置结构与访问器声明：摄像头信息、default/配置路径、样本目录校验与程序规则求值接口
+// PresenceLock 2.1.28 · Native — 配置结构与访问器声明：摄像头信息、default/配置路径、样本目录校验与程序规则求值接口
 // 文件：config.h（由 build_native.py / MSVC x64 编译）
 
 #pragma once
@@ -80,16 +80,18 @@ struct Config {
   int auto_learn_every() const;
   // 读取摄像头设备编号（字符串形式）
   std::string camera() const;
-  // 读取推理设备偏好（dgpu/igpu/cpu）
+  // 读取推理设备偏好（dgpu/igpu/cpu/auto），与核心模型选择相互独立
   std::string compute_device() const;
+  // 读取当前启用的核心模型规格键（yolov8s / yolov8n）
+  std::string core_model() const;
   // 读取已安装模型档位列表
   std::vector<std::string> installed_models() const;
   // 读取检测组合预设名
   std::string model_preset() const;
   // 读取人脸模型选择（yunet/scrfd）
   std::string face_model() const;
-  // 按模型键查找本地模型文件路径
-  std::string model_path_for(const std::string& dev) const;
+  // 按模型键查找本地模型文件路径（键为 yolov8s/yolov8n/scrfd/pose）
+  std::string model_path_for(const std::string& key) const;
   // 判断某个检测通道是否启用
   bool detector_enabled(const std::string& key) const;
 };

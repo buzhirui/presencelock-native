@@ -1,4 +1,4 @@
-// PresenceLock 2.1.26 · Native — 前端脚本：window.pl 桥接、配置与状态同步、检测组合/游戏模式/留样/关于页交互
+// PresenceLock 2.1.28 · Native — 前端脚本：window.pl 桥接、配置与状态同步、检测组合/游戏模式/留样/关于页交互
 // 文件：renderer.js（由 WebView2 加载，通过 window.pl 与 C++ 宿主通信）
 
 const $ = (id) => document.getElementById(id);
@@ -110,24 +110,20 @@ function syncIRRow() {
   setSwitch($('c-use-ir'), supported && !!cfg.use_ir);
 }
 
-// 根据物理显卡与已选模型同步推理设备选择项；仅有 CPU 时隐藏整个选项
+// 根据物理显卡同步推理设备选择项；仅有 CPU、无可用 GPU 时隐藏整个选项
+// 设备选项与已选模型相互独立：任何核心模型都可运行在任意可用设备上
 function syncGPURow() {
   const row = $('gpu-row');
   if (!row) return;
   const list = Array.isArray(gpus) ? gpus : [];
   const discrete = list.find((g) => g.discrete);
   const integrated = list.find((g) => !g.discrete);
-  const installed = Array.isArray(cfg.installed_models) ? cfg.installed_models : null;
-  const has = (k) => !installed || !installed.length || installed.includes(k);
-  // igpu 是内部档位，与 cpu 共用 yolov8n.onnx，installed_models 通常只记录 cpu
-  const hasIntegrated = () => has('igpu') || has('cpu');
-  // 没有可用的 GPU 推理档位（无显卡或仅 CPU 模型）时隐藏推理设备选项
-  const hasGpuOption = (has('dgpu') && !!discrete) || (hasIntegrated() && !!integrated);
+  const hasGpuOption = !!discrete || !!integrated;
   row.hidden = !hasGpuOption;
   if (row.hidden) return;
   const opts = [{ v: 'auto', t: '自动（系统默认）' }];
-  if (has('dgpu') && discrete) opts.push({ v: 'dgpu', t: `独显 · ${discrete.name}` });
-  if (hasIntegrated() && integrated) opts.push({ v: 'igpu', t: `集显 · ${integrated.name}` });
+  if (discrete) opts.push({ v: 'dgpu', t: `独显 · ${discrete.name}` });
+  if (integrated) opts.push({ v: 'igpu', t: `集显 · ${integrated.name}` });
   opts.push({ v: 'cpu', t: 'CPU 处理器' });
   const sel = $('s-gpu');
   sel.innerHTML = '';
@@ -597,10 +593,13 @@ function renderModelList(container, models, checkedKeys, onChange) {
     title.className = 'model-title';
     title.appendChild(document.createTextNode(m.title || m.key));
     const badges = [];
+    const hasDgpu = (Array.isArray(gpus) ? gpus : []).some((g) => g.discrete);
     if (m.is_new) badges.push(['new', '新版新增']);
     if (m.category === 'core') badges.push(['core', '核心']);
-    if (m.recommended || (m.category === 'core' && m.title && m.title.indexOf('通用') >= 0)) badges.push(['rec', '推荐']);
+    if (m.recommended) badges.push(['rec', '推荐']);
     if (m.downloaded) badges.push(['ok', '已下载']);
+    // 软提示：无独显时不禁用高精度模型，仅提醒推理可能较慢
+    if (m.key === 'yolov8s' && !hasDgpu) badges.push(['warn', '无独显较慢']);
     badges.forEach(([cls, text]) => {
       const b = document.createElement('span');
       b.className = 'badge ' + cls;
@@ -713,8 +712,7 @@ function handleMessage(msg) {
         if ($('about-samples')) $('about-samples').textContent = msg.sample_dir || info.sampleDir || '自动选择';
         if ($('about-model')) {
           const paths = cfg.model_paths || {};
-          const mf = paths[cfg.compute_device] ||
-                     (cfg.compute_device === 'igpu' ? paths.cpu : '') ||
+          const mf = paths[cfg.core_model || 'yolov8n'] ||
                      Object.values(paths)[0] || 'models/yolov8n.onnx';
           $('about-model').textContent = `${mf}（${msg.compute_backend || 'ONNX Runtime'}）`;
         }
@@ -1272,8 +1270,8 @@ function bindEvents() {
   // 首次运行引导 / 更新须知 / 全新模型选择
   $('btn-setup-finish').onclick = () => {
     const keys = checkedModelKeys($('setup-model-list'));
-    if (!keys.some((k) => k === 'dgpu' || k === 'cpu' || k === 'igpu')) {
-      $('setup-foot-tip').textContent = '请至少勾选一个核心人体模型（独显或集显/CPU）';
+    if (!keys.some((k) => k === 'yolov8s' || k === 'yolov8n')) {
+      $('setup-foot-tip').textContent = '请至少勾选一个核心人体模型（YOLOv8n 或 YOLOv8s）';
       return;
     }
     $('btn-setup-finish').disabled = true;
@@ -1290,8 +1288,8 @@ function bindEvents() {
   $('btn-model-refresh').onclick = () => loadModelManager();
   $('btn-model-save').onclick = async () => {
     const keys = checkedModelKeys($('model-manager-list'));
-    if (!keys.some((k) => k === 'dgpu' || k === 'cpu' || k === 'igpu')) {
-      $('model-manager-tip').textContent = '至少保留一个核心人体模型（独显或集显/CPU），请重新勾选后再保存。';
+    if (!keys.some((k) => k === 'yolov8s' || k === 'yolov8n')) {
+      $('model-manager-tip').textContent = '至少保留一个核心人体模型（YOLOv8n 或 YOLOv8s），请重新勾选后再保存。';
       return;
     }
     const btn = $('btn-model-save');
@@ -1303,10 +1301,10 @@ function bindEvents() {
         return;
       }
       if (res.needs_restart) {
-        $('model-manager-tip').textContent = '核心推理设备已变更，必须重启程序才能生效。';
+        $('model-manager-tip').textContent = '启用的核心模型已变更，必须重启程序才能生效。';
         await window.pl.restartDialog({
           title: '需要重启以应用模型配置',
-          message: (res.restart_reason || '核心推理设备已变更，需要重启程序才能生效。') +
+          message: (res.restart_reason || '启用的核心模型已变更，需要重启程序才能生效。') +
                    '\n\n点击下方按钮立即重启，重启期间存在检测会短暂暂停。'
         });
         await window.pl.restart();

@@ -1,4 +1,4 @@
-// PresenceLock 2.1.26 · Native — 程序适配模型清单与首次运行按需下载
+// PresenceLock 2.1.28 · Native — 程序适配模型清单与首次运行按需下载
 // 文件：models.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "models.h"
@@ -16,19 +16,17 @@ namespace {
 // 与模型文件在源站上是否被作者更新无关。
 constexpr const char* kCatalogVersion = "1";
 
+// 模型档位按权重规格命名，与推理设备（compute_device）正交：
+// 任意核心模型均可与 CPU / 集显 / 独显自由组合，由硬件可用性与用户选择决定。
 const ModelSpec kAssets[] = {
-    {"dgpu", "yolov8s.onnx",
+    {"yolov8s", "yolov8s.onnx",
      "https://modelscope.cn/models/CVHub520/yolov8s/resolve/master/yolov8s.onnx",
-     44824458, "1", "独显 · 高精度人体模型（YOLOv8s）",
-     "独显推理：更大更准，侧身 / 暗光 / 远距离更稳", "core", true},
-    {"cpu", "yolov8n.onnx",
+     44824458, "1", "高精度人体模型（YOLOv8s）",
+     "更大更准，侧身 / 暗光 / 远距离更稳；无独显时推理较慢", "core", true},
+    {"yolov8n", "yolov8n.onnx",
      "https://modelscope.cn/models/CVHub520/yolov8n/resolve/master/yolov8n.onnx",
-     12805802, "1", "集显 / CPU · 通用人体模型（YOLOv8n）",
-     "与集显共用，体积小、常驻省电", "core", true},
-    {"igpu", "yolov8n.onnx",
-     "https://modelscope.cn/models/CVHub520/yolov8n/resolve/master/yolov8n.onnx",
-     12805802, "1", "集显 · 均衡模型（YOLOv8n）",
-     "与 CPU 共用同一文件（内部档位）", "core", false},
+     12805802, "1", "轻量通用人体模型（YOLOv8n）",
+     "体积小、常驻省电，适合集显与 CPU", "core", true},
     {"scrfd", "scrfd_2.5g_640.onnx",
      "https://bj.bcebos.com/paddlehub/fastdeploy/scrfd_2.5g_shape640x640.onnx",
      2702165, "1", "人脸增强 · SCRFD 2.5G",
@@ -98,10 +96,11 @@ const ModelSpec* find_model_spec(const std::string& key) {
   return nullptr;
 }
 
-// 按独显与否给出推荐模型组合：核心人体模型 + SCRFD + 姿态兜底
+// 按本机是否具备独显给出推荐模型组合（仅推荐，不限制下载）
+// 有独显优先高精度 yolov8s；无独显推荐轻量 yolov8n，仍允许用户手动勾选 yolov8s
 std::vector<std::string> recommend_model_keys(bool has_dgpu) {
   std::vector<std::string> out;
-  out.push_back(has_dgpu ? "dgpu" : "cpu");
+  out.push_back(has_dgpu ? "yolov8s" : "yolov8n");
   out.push_back("scrfd");
   out.push_back("pose");
   return out;

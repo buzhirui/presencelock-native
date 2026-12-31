@@ -7,7 +7,7 @@
 避免开发迭代频繁升版、导致用户频繁收到更新提示。
   python build_native.py                            # 保持当前版本号编译
   python build_native.py --release --note "更新说明" # 打包时升版并编译
-  python build_native.py --release --set 2.1.26      # 打包时按发布标签指定版本号
+  python build_native.py --release --set 2.1.28      # 打包时按发布标签指定版本号
 
 自动探测本机 MSVC (x64)、Windows 10 SDK 与带 tkinter/PyInstaller 的 Python；
 也可通过环境变量覆盖：
@@ -52,7 +52,8 @@ DEFAULT_CFG = {
     "enabled": True, "autostart": False, "autostart_delay": False, "startup_delay": 0,
     "use_ir": True, "auto_learn": False, "auto_learn_every": 10,
     "efficiency_mode": True, "gpu_pref": 1, "compute_device": "auto",
-    "dim_seconds": 3.0, "full_speed": False, "installed_models": [], "model_paths": {},
+    "dim_seconds": 3.0, "full_speed": False, "core_model": "yolov8n",
+    "installed_models": [], "model_paths": {},
     "onboarding_done": False, "last_seen_version": "", "model_catalog_version": "",
     "model_versions": {},
     "auto_update": True, "update_check_hours": 12, "update_last_check": 0,

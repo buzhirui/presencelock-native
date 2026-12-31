@@ -1,4 +1,4 @@
-// PresenceLock 2.1.26 · Native — 程序适配模型清单与按需下载接口
+// PresenceLock 2.1.28 · Native — 程序适配模型清单与按需下载接口
 // 文件：models.h（由 build_native.py / MSVC x64 编译）
 
 #pragma once
@@ -9,7 +9,7 @@ namespace pl {
 
 // 模型清单中单个模型的程序适配规格与展示信息
 struct ModelSpec {
-  std::string key;       // 配置键：dgpu / cpu / igpu / scrfd / pose
+  std::string key;       // 配置键：yolov8s / yolov8n / scrfd / pose（与推理设备正交）
   std::string file;      // 模型文件名
   std::string url;       // 下载地址
   size_t size = 0;       // 预期字节数（用于完整性校验与升级判断）
