@@ -28,7 +28,7 @@ from winreg import (
 )
 
 APP_NAME = "PresenceLock"
-APP_VERSION = "2.1.28"
+APP_VERSION = "2.1.29"
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\PresenceLock"
 DEFAULT_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")),
                            "Programs", "PresenceLock")
@@ -430,7 +430,12 @@ def do_install(install_dir: str, desktop: bool = True, shortcuts: bool = True,
         else:
             cfg = {}
         cfg.setdefault("sample_truth_window", cfg.get("input_window", 2.0))
-        cfg.setdefault("core_model", "yolov8n")
+        # 旧配置缺失 core_model 时按推理设备推断，避免在 Config::load 迁移前抢先写入 yolov8n，
+        # 导致独显（dgpu）用户升级后核心模型被错误降为轻量模型
+        if "core_model" not in cfg:
+            cfg["core_model"] = (
+                "yolov8s" if str(cfg.get("compute_device", "")).lower() == "dgpu" else "yolov8n"
+            )
         cfg.setdefault("installed_models", [])
         cfg.setdefault("model_paths", {})
         cfg.setdefault("onboarding_done", False)

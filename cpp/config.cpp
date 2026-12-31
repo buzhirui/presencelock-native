@@ -1,4 +1,4 @@
-// PresenceLock 2.1.28 · Native — 配置实现：config.json 读写与默认值、显卡/摄像头枚举、游戏进程识别与程序清单规则匹配
+// PresenceLock 2.1.29 · Native — 配置实现：config.json 读写与默认值、显卡/摄像头枚举、游戏进程识别与程序清单规则匹配
 // 文件：config.cpp（由 build_native.py / MSVC x64 编译）
 
 #include "config.h"
@@ -50,6 +50,8 @@ json default_config() {
       {"gpu_pref", 0},
       {"compute_device", "auto"},
       {"core_model", "yolov8n"},
+      // 各推理设备分别记忆的核心人体模型：切换设备时自动沿用该设备上次选择的核心
+      {"device_core_models", {{"dgpu", "yolov8s"}, {"igpu", "yolov8n"}, {"cpu", "yolov8n"}}},
       {"installed_models", json::array()},
       {"model_paths", json::object()},
       // 首次运行引导与更新差异追踪（模型版本以程序适配清单为准）
@@ -420,6 +422,29 @@ Config Config::load() {
                    ? "yolov8s" : "yolov8n";
           c.data["core_model"] = cm;
           migrated = true;
+        }
+        // 模型管理只管启用/停用（可同时启用多个核心模型），实际推理用哪个核心由控制台决定；
+        // 这里只保证 core_model 合法，并与当前设备记忆的核心保持一致
+        if (!c.data.contains("device_core_models") || !c.data["device_core_models"].is_object()) {
+          c.data["device_core_models"] = default_config()["device_core_models"];
+          migrated = true;
+        }
+        std::string dev = c.compute_device();
+        // 旧配置首次建立映射：把当前实际核心记到当前设备名下，避免切换设备时被默认映射改写
+        if (!raw.contains("device_core_models") && (dev == "dgpu" || dev == "igpu" || dev == "cpu") &&
+            (cm == "yolov8s" || cm == "yolov8n")) {
+          c.data["device_core_models"][dev] = cm;
+          migrated = true;
+        }
+        if ((dev == "dgpu" || dev == "igpu" || dev == "cpu") &&
+            c.data["device_core_models"].contains(dev) &&
+            c.data["device_core_models"][dev].is_string()) {
+          std::string mapped = to_lower(c.data["device_core_models"][dev].get<std::string>());
+          bool usable = mapped == "yolov8s" || mapped == "yolov8n";
+          if (usable && mapped != cm && raw.contains("device_core_models")) {
+            c.data["core_model"] = mapped;
+            migrated = true;
+          }
         }
       }
     } catch (...) {

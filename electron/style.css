@@ -1,4 +1,4 @@
-/* PresenceLock 2.1.28 · Native — 主界面样式表：深浅色卡片布局、侧栏、滑块、胶囊开关与全屏自适应 */
+/* PresenceLock 2.1.29 · Native — 主界面样式表：深浅色卡片布局、侧栏、滑块、胶囊开关与全屏自适应 */
 /* 文件：style.css */
 
 :root {
@@ -445,7 +445,7 @@ body {
   border: 1px solid var(--border); border-radius: 8px; background: var(--subtle);
 }
 .model-row.checked { border-color: var(--blue-border); background: var(--blue-soft); }
-.model-row input[type="checkbox"] { accent-color: var(--blue); width: 15px; height: 15px; margin-top: 2px; cursor: pointer; }
+.model-row input[type="checkbox"], .model-row input[type="radio"] { accent-color: var(--blue); width: 15px; height: 15px; margin-top: 2px; cursor: pointer; }
 .model-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .model-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; font-weight: 600; }
 .model-desc { font-size: 11px; color: var(--muted); line-height: 1.5; }
@@ -459,6 +459,7 @@ body {
 .badge.core { border-color: var(--amber-border); color: var(--amber); }
 .badge.warn { border-color: var(--amber); color: var(--amber); }
 .badge.new { border-color: var(--blue); color: var(--blue); background: var(--blue-soft, var(--card)); }
+.badge.active { border-color: var(--green); color: var(--green); background: var(--card); }
 .setup-modal { width: 660px; max-width: 94vw; }
 .setup-scan {
   padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border);

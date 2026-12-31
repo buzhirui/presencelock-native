@@ -1,4 +1,4 @@
-// PresenceLock 2.1.28 · Native — 统一 GPU 适配器枚举与 DirectML 显式绑定
+// PresenceLock 2.1.29 · Native — 统一 GPU 适配器枚举与 DirectML 显式绑定
 // 文件：gpu.cpp（由 build_native.py / MSVC x64 编译）
 //
 // 设计要点：

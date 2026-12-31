@@ -145,7 +145,15 @@
           <div class="setting-item">
             <div class="setting-row"><label for="s-gpu">推理设备</label><span class="value" id="v-gpu">自动</span></div>
             <select class="select" id="s-gpu"></select>
-            <div class="hint">推理设备与核心模型独立选择；切换设备需重启程序生效</div>
+            <div class="hint">切换设备后自动采用该设备记忆的核心模型（如独显 YOLOv8s、集显 YOLOv8n）；切换设备需重启程序生效</div>
+          </div>
+        </div>
+
+        <div class="card" id="core-row" hidden>
+          <div class="setting-item">
+            <div class="setting-row"><label for="s-core">核心人体模型</label><span class="value" id="v-core">YOLOv8s</span></div>
+            <select class="select" id="s-core"></select>
+            <div class="hint" id="core-hint">在模型管理中已启用的核心模型里选择，与推理设备独立组合；每个推理设备分别记忆所选核心模型，切换核心模型需重启程序生效</div>
           </div>
         </div>
 
@@ -274,7 +282,7 @@
         <div class="card-head">
           <div>
             <div class="card-title">检测模型</div>
-            <div class="card-sub" id="model-manager-sub">选择要启用的模型，新增项会自动下载</div>
+            <div class="card-sub" id="model-manager-sub">勾选启用 / 取消停用，可同时启用多个核心模型</div>
           </div>
           <div class="btn-row">
             <button class="btn" id="btn-model-refresh" type="button">刷新状态</button>
@@ -283,7 +291,7 @@
         </div>
         <div class="divider"></div>
         <div class="model-list" id="model-manager-list"></div>
-        <div class="hint" id="model-manager-tip">至少保留一个核心人体模型（YOLOv8n / YOLOv8s）；模型与推理设备独立选择，无独显也可选用 YOLOv8s，但会提示推理较慢。取消勾选仅停用该模型，不会删除已下载文件；取消全部辅助模型后，检测组合会自动切换为「仅核心 · 最轻量」。保存并应用后立即生效；仅当切换当前启用的核心模型时会弹窗重启程序。带「新版新增」标记的模型是新版程序新增的可选模型。</div>
+        <div class="hint" id="model-manager-tip">模型管理只负责下载、启用、停用模型：勾选表示启用（未下载会自动下载），取消勾选表示停用（不删除已下载文件）。可同时启用 YOLOv8s 与 YOLOv8n；实际推理使用哪个核心模型、检测组合与推理设备，请在控制台选择。正在使用的核心模型不能停用，需先在控制台切换核心模型。带「新版新增」标记的模型是新版程序新增的可选模型。</div>
       </div>
     </section>
 
@@ -292,7 +300,7 @@
         <div class="card-title">关于 PresenceLock</div>
         <div class="card-sub">摄像头存在检测 · 持续无人自动锁屏</div>
         <div class="divider"></div>
-        <div class="kv"><span>版本</span><span id="about-version">2.1.28 · Native</span></div>
+        <div class="kv"><span>版本</span><span id="about-version">2.1.29 · Native</span></div>
         <div class="kv"><span>判定规则</span><span>YOLOv8 + 人脸 / 姿态双通道确认（AND）</span></div>
         <div class="kv"><span>模型</span><span id="about-model">models/yolov8n.onnx</span></div>
         <div class="kv"><span>配置文件</span><span id="about-config">程序目录/config.json</span></div>

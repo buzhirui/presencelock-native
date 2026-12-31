@@ -1,4 +1,4 @@
-// PresenceLock 2.1.28 · Native — 前端脚本：window.pl 桥接、配置与状态同步、检测组合/游戏模式/留样/关于页交互
+// PresenceLock 2.1.29 · Native — 前端脚本：window.pl 桥接、配置与状态同步、检测组合/游戏模式/留样/关于页交互
 // 文件：renderer.js（由 WebView2 加载，通过 window.pl 与 C++ 宿主通信）
 
 const $ = (id) => document.getElementById(id);
@@ -139,6 +139,47 @@ function syncGPURow() {
   $('v-gpu').textContent = sel.selectedOptions[0].textContent.split(' · ')[0];
 }
 
+// 核心人体模型短名称
+function coreModelName(k) { return k === 'yolov8s' ? 'YOLOv8s' : 'YOLOv8n'; }
+// 模型管理中已启用的核心模型键（控制台只允许从中选择）
+function enabledCoreModels() {
+  const installed = Array.isArray(cfg.installed_models) ? cfg.installed_models : [];
+  return ['yolov8s', 'yolov8n'].filter((k) => installed.includes(k));
+}
+// 控制台核心人体模型选择：按推理设备分别记忆（如独显=yolov8s、集显=yolov8n）
+function syncCoreRow() {
+  const row = $('core-row');
+  if (!row || !cfg) return;
+  const cores = enabledCoreModels();
+  row.hidden = cores.length === 0;
+  if (row.hidden) return;
+  const sel = $('s-core');
+  sel.innerHTML = '';
+  const names = { yolov8s: 'YOLOv8s（高精度）', yolov8n: 'YOLOv8n（轻量）' };
+  for (const k of cores) {
+    const el = document.createElement('option');
+    el.value = k;
+    el.textContent = names[k] || k;
+    sel.appendChild(el);
+  }
+  let cur = String(cfg.core_model || 'yolov8n');
+  if (!cores.includes(cur)) cur = cores[0];
+  sel.value = cur;
+  $('v-core').textContent = coreModelName(cur);
+  const devNames = { dgpu: '独显', igpu: '集显', cpu: 'CPU', auto: '自动' };
+  const dev = String(cfg.compute_device || 'auto');
+  const hint = $('core-hint');
+  if (hint) {
+    hint.textContent = `当前推理设备：${devNames[dev] || dev}，该设备记忆的核心模型为 ${coreModelName(cur)}；` +
+      '切换设备会自动采用该设备记忆的核心模型（可在控制台分别设置独显/集显/CPU 各自使用的核心），切换设备或核心模型需重启生效';
+  }
+}
+
+// 检测组合提示文案：把 YOLO 替换为当前实际使用的核心模型名
+function presetHint(p) {
+  return String((p && p.hint) || '').replace('YOLO', coreModelName(cfg && cfg.core_model));
+}
+
 // 按已安装模型同步检测组合选项与提示文案；仅核心模型时也保留「仅核心」选项
 function syncPresetRow() {
   const row = $('preset-row');
@@ -166,9 +207,9 @@ function syncPresetRow() {
   sel.value = active;
   const p = avail.find((x) => x.id === active) || PRESETS[0];
   $('v-preset').textContent = p.short;
-  $('preset-hint').textContent = p.hint;
+  $('preset-hint').textContent = presetHint(p);
   const faceLbl = $('face-model-lbl');
-  if (faceLbl) faceLbl.textContent = p.face ? (fm === 'scrfd' ? 'SCRFD 人脸' : 'YuNet 人脸') : '仅 YOLO 核心';
+  if (faceLbl) faceLbl.textContent = p.face ? (fm === 'scrfd' ? 'SCRFD 人脸' : 'YuNet 人脸') : `仅 ${coreModelName(cfg.core_model)} 核心`;
   row.hidden = avail.length === 0;
 }
 
@@ -456,6 +497,7 @@ function syncControls() {
   syncIRRow();
   syncPresetRow();
   syncGPURow();
+  syncCoreRow();
   renderRules();
 }
 
@@ -576,7 +618,8 @@ function renderState(s) {
 // ---------- 首次运行引导 / 更新须知 / 模型管理 ----------
 const MB = (bytes) => ((Number(bytes) || 0) / 1048576).toFixed(1) + ' MB';
 
-// 渲染模型勾选列表：显示名称、用途、大小、推荐/核心/已下载标签
+// 渲染模型勾选列表：模型管理只负责下载、启用、停用，可多选；
+// 实际推理使用哪个核心模型、接入哪些辅助模型及组合方式在控制台选择
 function renderModelList(container, models, checkedKeys, onChange) {
   container.innerHTML = '';
   const checked = new Set(checkedKeys || []);
@@ -677,8 +720,9 @@ async function loadModelManager() {
     const res = await window.pl.modelManager();
     if (!res || !res.ok) return;
     const newCount = (res.new_models || []).length;
+    const cur = (res.models || []).find((m) => m.key === res.core_model);
     $('model-manager-sub').textContent =
-      `已选 ${res.installed.length} 个模型 · 程序适配清单 ${res.catalog_version || '1'}` +
+      `已启用 ${res.installed.length} 个模型 · 当前推理核心：${cur ? cur.title : res.core_model}（在控制台切换）· 程序适配清单 ${res.catalog_version || '1'}` +
       (newCount ? ` · ${newCount} 个新版新增模型待选` : '');
     renderModelList($('model-manager-list'), res.models, res.installed);
   } catch (e) { /* 宿主尚未就绪 */ }
@@ -705,6 +749,7 @@ function handleMessage(msg) {
       gpus = msg.gpus || [];
       renderCameras(msg.cameras || []);
       syncGPURow();
+      syncCoreRow();
       window.pl.info().then((info) => {
         autostart = !!info.isAutostart;
         $('about-version').textContent = `${info.version}${info.flavor ? ' · ' + info.flavor : ''}`;
@@ -737,7 +782,7 @@ function handleMessage(msg) {
       addLine('程序版本', msg.version || '');
       $('setup-title').textContent = '欢迎使用 PresenceLock';
       $('setup-sub').textContent = '首次运行 · 已扫描本机信息，请选择检测模型';
-      $('setup-foot-tip').textContent = '至少保留一个核心人体模型；可随时在「模型管理」中重新选择';
+      $('setup-foot-tip').textContent = '可勾选要下载并启用的模型（核心模型可同时启用 YOLOv8n 与 YOLOv8s）；至少启用一个核心人体模型，之后可在「模型管理」中增删，在控制台选择实际使用的模型组合';
       renderModelList($('setup-model-list'), msg.models || [], msg.recommended || []);
       $('setup-progress').hidden = true;
       $('setup-progress-label').textContent = '';
@@ -914,6 +959,7 @@ function renderCameras(cameras) {
     o.value = ''; o.textContent = '未枚举到摄像头';
     sel.appendChild(o);
     syncGPURow();
+    syncCoreRow();
     return;
   }
   for (const c of cameras) {
@@ -930,6 +976,7 @@ function renderCameras(cameras) {
   syncIRRow();
   syncPresetRow();
   syncGPURow();
+  syncCoreRow();
   renderRules();
 }
 
@@ -1094,9 +1141,9 @@ function bindEvents() {
     cfg.detectors.UPPER = p.face;
     cfg.detectors.POSE = p.pose;
     $('v-preset').textContent = p.short;
-    $('preset-hint').textContent = p.hint;
+    $('preset-hint').textContent = presetHint(p);
     const faceLbl = $('face-model-lbl');
-    if (faceLbl) faceLbl.textContent = p.face ? (p.face_model === 'scrfd' ? 'SCRFD 人脸' : 'YuNet 人脸') : '仅 YOLO 核心';
+    if (faceLbl) faceLbl.textContent = p.face ? (p.face_model === 'scrfd' ? 'SCRFD 人脸' : 'YuNet 人脸') : `仅 ${coreModelName(cfg.core_model)} 核心`;
     patchConfig({ model_preset: p.id, face_model: p.face_model,
                   detectors: { FACE: p.face, PROFILE: p.face,
                                UPPER: p.face, POSE: p.pose } });
@@ -1156,11 +1203,40 @@ function bindEvents() {
   $('s-gpu').onchange = async () => {
     const dev = $('s-gpu').value;
     const label = $('s-gpu').selectedOptions[0].textContent.split(' · ')[0];
+    // 预测切换后自动采用的核心模型，便于重启提示明确告知
+    const cores = enabledCoreModels();
+    const map = cfg.device_core_models || {};
+    let nextCore = String(map[dev] || '');
+    if (!cores.includes(nextCore)) {
+      nextCore = cores.includes(cfg.core_model) ? cfg.core_model : (cores[0] || 'yolov8n');
+    }
     cfg.compute_device = dev;
+    cfg.core_model = nextCore;
     $('v-gpu').textContent = label;
     patchConfig({ compute_device: dev });
     try {
-      await window.pl.restartDialog({ label });
+      await window.pl.restartDialog({
+        title: '需要重启以切换推理设备',
+        message: `推理设备将切换为「${label}」，该设备记忆的核心模型为「${coreModelName(nextCore)}」。\n\n` +
+                 '切换推理设备（及随之采用的核心模型）需要重启程序以重新加载 ONNX 推理会话。点击下方按钮立即重启，重启期间存在检测会短暂暂停。'
+      });
+      await window.pl.restart();
+    } catch (e) { /* ignore */ }
+  };
+
+  // 控制台：核心人体模型选择（按推理设备分别记忆，切换需重启）
+  $('s-core').onchange = async () => {
+    const core = $('s-core').value;
+    if (core !== 'yolov8s' && core !== 'yolov8n') return;
+    cfg.core_model = core;
+    $('v-core').textContent = coreModelName(core);
+    patchConfig({ core_model: core });
+    try {
+      await window.pl.restartDialog({
+        title: '需要重启以切换核心模型',
+        message: `核心人体模型将切换为「${coreModelName(core)}」（仅作用于当前推理设备，其它设备保持各自记忆的核心模型）。\n\n` +
+                 '切换核心模型需要重启程序以重新加载 ONNX 推理会话。点击下方按钮立即重启，重启期间存在检测会短暂暂停。'
+      });
       await window.pl.restart();
     } catch (e) { /* ignore */ }
   };
@@ -1289,7 +1365,7 @@ function bindEvents() {
   $('btn-model-save').onclick = async () => {
     const keys = checkedModelKeys($('model-manager-list'));
     if (!keys.some((k) => k === 'yolov8s' || k === 'yolov8n')) {
-      $('model-manager-tip').textContent = '至少保留一个核心人体模型（YOLOv8n 或 YOLOv8s），请重新勾选后再保存。';
+      $('model-manager-tip').textContent = '请至少启用一个核心人体模型（YOLOv8n 或 YOLOv8s），再保存。';
       return;
     }
     const btn = $('btn-model-save');
@@ -1297,14 +1373,13 @@ function bindEvents() {
     try {
       const res = await window.pl.saveModels({ models: keys });
       if (!res || !res.ok) {
-        $('model-manager-tip').textContent = '保存失败：请至少保留一个核心人体模型。';
+        $('model-manager-tip').textContent = '保存失败：' + ((res && res.reason) || '请至少启用一个核心人体模型。');
         return;
       }
       if (res.needs_restart) {
-        $('model-manager-tip').textContent = '启用的核心模型已变更，必须重启程序才能生效。';
         await window.pl.restartDialog({
           title: '需要重启以应用模型配置',
-          message: (res.restart_reason || '启用的核心模型已变更，需要重启程序才能生效。') +
+          message: (res.restart_reason || '模型配置变更需要重启程序才能生效。') +
                    '\n\n点击下方按钮立即重启，重启期间存在检测会短暂暂停。'
         });
         await window.pl.restart();
@@ -1312,8 +1387,14 @@ function bindEvents() {
       }
       const dl = res.to_download || [];
       $('model-manager-tip').textContent = dl.length
-        ? `已保存并立即生效（检测组合：${presetLabel(res.model_preset)}）；新增模型正在后台下载，完成后自动启用。`
-        : `已保存并立即生效（检测组合：${presetLabel(res.model_preset)}）；取消的模型已停用，检测组合选项已同步更新。`;
+        ? '已保存并立即生效；新增模型正在后台下载，完成后自动启用。实际使用哪个核心模型、检测组合与推理设备请在控制台选择。'
+        : '已保存并立即生效；模型启停状态已更新，控制台可选的核心模型与检测组合已同步。';
+      cfg.installed_models = res.installed || keys;
+      if (res.core_model) cfg.core_model = res.core_model;
+      if (res.model_preset) cfg.model_preset = res.model_preset;
+      syncPresetRow();
+      syncCoreRow();
+      syncGPURow();
       loadModelManager();
     } catch (e) {
       $('model-manager-tip').textContent = '保存模型配置时发生错误，请重试。';
